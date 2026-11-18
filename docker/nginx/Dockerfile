@@ -18,8 +18,11 @@
 
 
 # Track the stable line: 1.27 was a mainline branch and no longer gets
-# security fixes.
-FROM nginx:1.30
+# security fixes. Pinned to the patch release so a cached `1.30` layer cannot
+# keep an unpatched build alive: 1.30.7 fixes CVE-2026-123007 / CVE-2026-123633
+# (HTTP/2), CVE-2026-121810 (HTTP/3), CVE-2026-123634 (resolver) and
+# CVE-2026-113425 (mail proxy).
+FROM nginx:1.30.7
 
 # Pull in current Debian security updates (libxml2 CVE-2024-56171 /
 # CVE-2025-49794 / CVE-2025-49796 and similar). `apt-get upgrade` is safe
