@@ -17,10 +17,13 @@
 #  Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 import base64
+import hashlib
+import hmac
 import io
 import pyotp
 import qrcode
 import random
+import secrets
 import string
 import time
 from flask import Blueprint, flash
@@ -199,6 +202,23 @@ if app.config.get("AUTHENTICATION_TYPE") in ["local", "ldap", "oidc"]:
         return _authenticate_password(form, username, password)
 
 
+def _oidc_pkce_pair():
+    """Return a fresh PKCE `(code_verifier, code_challenge)` pair (RFC 7636, S256).
+
+    The state check only proves the callback came back to the browser that
+    started a login; it says nothing about whose authorization code it carries.
+    Without PKCE a leaked, unused code for another user could be replayed with
+    the attacker's own state and redeemed by IRIS with its client secret
+    (RFC 9700 §4.5). The verifier stays in this session, so the provider only
+    hands out tokens for a code when the session that asked for it redeems it.
+    Providers that do not implement PKCE ignore both parameters.
+    """
+    code_verifier = secrets.token_urlsafe(64)
+    digest = hashlib.sha256(code_verifier.encode("ascii")).digest()
+    code_challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+    return code_verifier, code_challenge
+
+
 if is_authentication_oidc():
 
     @login_blueprint.route("/oidc-login")
@@ -206,8 +226,11 @@ if is_authentication_oidc():
         if iris_current_user.is_authenticated:
             return redirect(url_for("index.index"))
 
+        code_verifier, code_challenge = _oidc_pkce_pair()
+
         session["oidc_state"] = rndstr()
         session["oidc_nonce"] = rndstr()
+        session["oidc_code_verifier"] = code_verifier
 
         xf_proto = request.headers.get("X-Forwarded-Proto")
         xf_host = request.headers.get("X-Forwarded-Host")
@@ -229,6 +252,8 @@ if is_authentication_oidc():
             "nonce": session["oidc_nonce"],
             "redirect_uri": redirect_uri,
             "state": session["oidc_state"],
+            "code_challenge": code_challenge,
+            "code_challenge_method": "S256",
         }
 
         auth_req = oidc_client.construct_AuthorizationRequest(request_args=args)
@@ -254,6 +279,33 @@ def _oidc_refuse(message):
     log.warning(message)
     track_activity(message, ctx_less=True, display_in_ui=True)
     return redirect(url_for("login.login"))
+
+
+def _oidc_values_match(received, expected):
+    """Constant-time comparison of two session-bound values; missing never matches."""
+    if not received or not expected:
+        return False
+
+    return hmac.compare_digest(str(received).encode("utf-8"), str(expected).encode("utf-8"))
+
+
+def _oidc_id_token_nonce_refusal(id_token, expected_nonce):
+    """Return a refusal message unless the ID token echoes this session's nonce.
+
+    OIDC Core 3.1.3.7: a nonce that was sent must be checked. oic only does so
+    for requests built through `Client.request_info()`, which IRIS does not use,
+    so without this an ID token minted for another browser's login was accepted
+    as long as the attacker presented their own valid state.
+    """
+    if not expected_nonce:
+        return ("OIDC authentication refused: this session has no login in progress, "
+                "so the ID token's nonce cannot be checked")
+
+    if not _oidc_values_match(id_token.get("nonce"), expected_nonce):
+        return ("OIDC authentication refused: the ID token's nonce does not match the "
+                "login started by this session")
+
+    return None
 
 
 def _oidc_email_claim_is_trusted(claims):
@@ -454,20 +506,32 @@ if is_authentication_oidc():
 
     @login_blueprint.route("/oidc-authorize")
     def oidc_authorise():
+        # Popped before anything else so each login in progress can be
+        # completed at most once, whatever the outcome of this callback.
+        expected_state = session.pop("oidc_state", None)
+        expected_nonce = session.pop("oidc_nonce", None)
+        code_verifier = session.pop("oidc_code_verifier", None)
+
         auth_resp = oidc_client.parse_response(
             AuthorizationResponse, info=request.args, sformat="dict"
         )
 
-        if auth_resp["state"] != session["oidc_state"]:
+        if not _oidc_values_match(auth_resp.get("state"), expected_state):
             track_activity(
-                f"OIDC session state '{auth_resp['state']}' does not match authorization state '{session['oidc_state']}'",
+                f"OIDC session state '{expected_state}' does not match authorization state '{auth_resp.get('state')}'",
                 ctx_less=True,
                 display_in_ui=True,
             )
             return redirect(url_for("login.login"))
 
+        if not code_verifier:
+            return _oidc_refuse(
+                "OIDC authentication refused: this session holds no PKCE verifier for the login"
+            )
+
         args = {
             "code": auth_resp["code"],
+            "code_verifier": code_verifier,
         }
 
         xf_proto = request.headers.get("X-Forwarded-Proto")
@@ -495,7 +559,13 @@ if is_authentication_oidc():
         try:
             if "id_token" in access_token_resp and access_token_resp["id_token"]:
                 claims = access_token_resp["id_token"]
+
+                refusal = _oidc_id_token_nonce_refusal(claims, expected_nonce)
+                if refusal:
+                    return _oidc_refuse(refusal)
             else:
+                # No ID token, so no nonce to check: the code is bound to this
+                # session by the PKCE verifier sent with the token request.
                 if "access_token" not in access_token_resp:
                     err = access_token_resp.get("error")
                     desc = access_token_resp.get("error_description")
