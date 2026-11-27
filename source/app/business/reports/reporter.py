@@ -24,7 +24,6 @@ from datetime import datetime
 
 from app.models.errors import BusinessProcessingError
 from app.blueprints.iris_user import iris_current_user
-from docx_generator.docx_generator import DocxGenerator
 from docx_generator.exceptions import rendering_error
 
 from app import app
@@ -38,6 +37,7 @@ from app.iris_engine.utils.tracker import track_activity
 from app.models.models import CaseTemplateReport
 
 from app.business.reports.ImageHandler import ImageHandler
+from app.business.reports.docx_rendering import IrisDocxGenerator
 from app.business.reports.naming import build_report_filename
 from app.business.reports.naming import resolve_output_path
 from app.iris_engine.utils.common import IrisJinjaEnv
@@ -151,11 +151,11 @@ class IrisMakeDocReport:
         try:
 
             if not self._safe_mode:
-                image_handler = ImageHandler(template=None, base_path='/')
+                image_handler = ImageHandler(template=None, base_path='/', case_identifier=self._caseid)
             else:
                 image_handler = None
 
-            generator = DocxGenerator(image_handler=image_handler)
+            generator = IrisDocxGenerator(image_handler=image_handler)
             generator.generate_docx("/",
                                     os.path.join(app.config['TEMPLATES_PATH'], report.internal_reference),
                                     case_info,

@@ -34,8 +34,9 @@ from app.iris_engine.utils.egress import egress_destination_error
 
 
 class ImageHandler(PictureGlobals):
-    def __init__(self, template: DocxTemplate, base_path: str):
+    def __init__(self, template: DocxTemplate, base_path: str, case_identifier: int):
         self._logger = logging.getLogger(__name__)
+        self._case_identifier = case_identifier
         PictureGlobals.__init__(self, template, base_path)
 
     def _process_external(self, image_path: str) -> str:
@@ -68,6 +69,10 @@ class ImageHandler(PictureGlobals):
         if image_path[:4] == 'http' and len(res.groups()) == 2:
             file_id = res.groups(0)[0]
             case_id = res.groups(0)[1]
+            # The link comes from case data (markdown images), so its cid is
+            # attacker-chosen: only embed files of the case being reported.
+            if int(case_id) != int(self._case_identifier):
+                raise RenderingError(self._logger, f'File-ID {file_id} does not belong to the reported case')
             has_error, dsf = datastore_get_local_file_path(file_id, case_id)
 
             if has_error:
