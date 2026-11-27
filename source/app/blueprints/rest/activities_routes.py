@@ -20,8 +20,11 @@ from flask import Blueprint
 
 from app.datamgmt.activities.activities_db import get_all_users_activities
 from app.datamgmt.activities.activities_db import get_users_activities
+from app.datamgmt.manage.manage_cases_db import user_list_cases_view
 from app.models.authorization import Permissions
 from app.blueprints.access_controls import ac_api_requires
+from app.blueprints.access_controls import ac_current_user_has_permission
+from app.blueprints.iris_user import iris_current_user
 from app.blueprints.responses import response_success
 from app.blueprints.rest.endpoints import endpoint_deprecated
 
@@ -34,7 +37,11 @@ activities_rest_blueprint = Blueprint('activities_rest', __name__)
 def list_activities():
     # Get User activities from database
 
-    user_activities = get_users_activities()
+    if ac_current_user_has_permission(Permissions.all_activities_read):
+        user_activities = get_users_activities()
+    else:
+        user_id = iris_current_user.id
+        user_activities = get_users_activities(user_id, user_list_cases_view(user_id))
 
     data = [row._asdict() for row in user_activities]
     data = sorted(data, key=lambda i: i['activity_date'], reverse=True)

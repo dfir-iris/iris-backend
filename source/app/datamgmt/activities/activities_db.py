@@ -86,7 +86,13 @@ def get_manual_activities(caseid):
     return manual_activities
 
 
-def get_users_activities():
+def get_users_activities(user_id=None, accessible_case_ids=None):
+    """UI activities, newest first.
+
+    With a `user_id`, only activities from `accessible_case_ids` and those
+    authored by the user are returned; without one the list is unscoped and
+    reserved to callers holding `all_activities_read`.
+    """
     user_activities = UserActivity.query.with_entities(
         Cases.name.label("case_name"),
         User.name.label("user_name"),
@@ -102,9 +108,17 @@ def get_users_activities():
         UserActivity.user
     ).outerjoin(
         UserActivity.case
-    ).order_by(desc(UserActivity.activity_date)).limit(10000).all()
+    )
 
-    return user_activities
+    if user_id is not None:
+        if accessible_case_ids:
+            user_activities = user_activities.filter(
+                UserActivity.case_id.in_(accessible_case_ids) | (UserActivity.user_id == user_id)
+            )
+        else:
+            user_activities = user_activities.filter(UserActivity.user_id == user_id)
+
+    return user_activities.order_by(desc(UserActivity.activity_date)).limit(10000).all()
 
 
 def get_all_users_activities():
