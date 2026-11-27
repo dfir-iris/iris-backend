@@ -37,6 +37,8 @@ from marshmallow.validate import Length
 from marshmallow.validate import OneOf
 from marshmallow.validate import Regexp
 from marshmallow_sqlalchemy import auto_field
+from marshmallow_sqlalchemy.fields import Related
+from marshmallow_sqlalchemy.fields import RelatedList
 from pathlib import Path
 from sqlalchemy import func
 from typing import Any
@@ -197,7 +199,64 @@ def store_icon(file):
     return filename, 'Saved'
 
 
-class CaseNoteDirectorySchema(ma.SQLAlchemyAutoSchema):
+def _is_relationship_field(field) -> bool:
+    if isinstance(field, fields.List):
+        field = field.inner
+    return isinstance(field, (fields.Nested, Related, RelatedList))
+
+
+class IdentityPinnedLoadMixin:
+    """Keeps a load from reaching rows other than the one being written.
+
+    These schemas are load_instance=True, so marshmallow-sqlalchemy
+    resolves a load() without instance= by fetching the row whose primary
+    key is in the payload, and nested / related fields load (and modify)
+    whatever rows their own payloads point at. Callers authorise the case
+    in the URL, not the rows a body names, so:
+
+    - a create body carrying another object's id adopted and overwrote
+      that object, whatever case it lives in;
+    - an update body could move the object to another case through its
+      case foreign key, or through a nested `case` / relationship payload;
+    - nested payloads (`case`, `status`, `user`, `comments`, ...) wrote to
+      the rows they named.
+
+    Relationship fields are therefore never loaded. On update the primary
+    key and the case foreign key are pinned to the instance's own values;
+    on create the primary key is dropped, and the case foreign key is left
+    for the caller, which sets it from the authorised case.
+    """
+    _pinned_identity_field = None
+    _pinned_case_field = None
+
+    def load(self, data, *args, instance=None, **kwargs):
+        if isinstance(data, list):
+            data = [self._pin_identity(item, instance) for item in data]
+        else:
+            data = self._pin_identity(data, instance)
+        return super().load(data, *args, instance=instance, **kwargs)
+
+    def _pin_identity(self, data, instance):
+        if not isinstance(data, dict):
+            return data
+
+        data = dict(data)
+        for name, field in self.load_fields.items():
+            if _is_relationship_field(field):
+                data.pop(field.data_key or name, None)
+
+        for name in (self._pinned_identity_field, self._pinned_case_field):
+            if name is None or name not in self.load_fields:
+                continue
+            if instance is not None:
+                data[name] = getattr(instance, name)
+            elif name == self._pinned_identity_field:
+                data.pop(name, None)
+
+        return data
+
+
+class CaseNoteDirectorySchema(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
     """Schema for serializing and deserializing CaseNoteDirectory objects.
 
     This schema defines the fields to include when serializing and deserializing CaseNoteDirectory objects.
@@ -205,6 +264,8 @@ class CaseNoteDirectorySchema(ma.SQLAlchemyAutoSchema):
     It also includes a method for verifying the directory name.
 
     """
+    _pinned_identity_field = 'id'
+    _pinned_case_field = 'case_id'
 
     mirror_war_room_id = auto_field('mirror_war_room_id', dump_only=True)
 
@@ -499,13 +560,15 @@ class UserSchema(ma.SQLAlchemyAutoSchema):
         return data
 
 
-class CommentSchema(ma.SQLAlchemyAutoSchema):
+class CommentSchema(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
     """Schema for serializing and deserializing Comment objects.
 
     This schema defines the fields to include when serializing and deserializing Comment objects.
     It includes fields for the comment ID, the user who made the comment, the comment text, and the timestamp of the comment.
 
     """
+    _pinned_identity_field = 'comment_id'
+    _pinned_case_field = 'comment_case_id'
     user = ma.Nested(UserSchema, only=['id', 'user_name', 'user_login', 'user_email'])
 
     class Meta:
@@ -526,13 +589,15 @@ class CaseNoteRevisionSchema(ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class CaseNoteSchema(ma.SQLAlchemyAutoSchema):
+class CaseNoteSchema(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
     """Schema for serializing and deserializing CaseNote objects.
 
     This schema defines the fields to include when serializing and deserializing CaseNote objects.
     It includes fields for the CSRF token, group ID, group UUID, and group title.
 
     """
+    _pinned_identity_field = 'note_id'
+    _pinned_case_field = 'note_case_id'
     comments = fields.Nested('CommentSchema', many=True)
     directory = fields.Nested('CaseNoteDirectorySchema', many=False)
     # Mirror columns are owned by the war-room note-share reconciler.
@@ -790,7 +855,7 @@ class AssetTypeSchema(ma.SQLAlchemyAutoSchema):
         return fpath
 
 
-class CaseAssetsSchema(ma.SQLAlchemyAutoSchema):
+class CaseAssetsSchema(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
     """Schema for serializing and deserializing CaseAssets objects.
 
     This schema defines the fields to include when serializing and deserializing CaseAssets objects.
@@ -798,6 +863,8 @@ class CaseAssetsSchema(ma.SQLAlchemyAutoSchema):
     It also includes methods for verifying the asset type ID and analysis status ID, and for merging custom attributes.
 
     """
+    _pinned_identity_field = 'asset_id'
+    _pinned_case_field = 'case_id'
     asset_name: str = auto_field('asset_name', required=True, allow_none=False)
     asset_type_id: str = auto_field('asset_type_id', required=True, allow_none=False)
     ioc_links: List[int] = fields.List(fields.Integer, required=False)
@@ -1049,7 +1116,7 @@ class TlpSchema(ma.SQLAlchemyAutoSchema):
 
 
 # TODO try to remove IocSchema and replace it by this new schema
-class IocSchemaForAPIV2(ma.SQLAlchemyAutoSchema):
+class IocSchemaForAPIV2(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
     """Schema for serializing and deserializing IOC objects.
 
     This schema defines the fields to include when serializing and deserializing IOC objects.
@@ -1057,6 +1124,8 @@ class IocSchemaForAPIV2(ma.SQLAlchemyAutoSchema):
     It also includes methods for verifying the format of the IOC value and merging custom attributes.
 
     """
+    _pinned_identity_field = 'ioc_id'
+    _pinned_case_field = 'case_id'
     ioc_value: str = auto_field('ioc_value', required=True, validate=Length(min=1), allow_none=False)
     ioc_enrichment: Optional[Dict[str, Any]] = auto_field('ioc_enrichment', required=False)
     ioc_type: Optional[IocTypeSchema] = ma.Nested(IocTypeSchema, required=False)
@@ -1149,7 +1218,7 @@ class IocSchemaForAPIV2(ma.SQLAlchemyAutoSchema):
         return data
 
 
-class IocSchema(ma.SQLAlchemyAutoSchema):
+class IocSchema(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
     """Schema for serializing and deserializing IOC objects.
 
     This schema defines the fields to include when serializing and deserializing IOC objects.
@@ -1157,6 +1226,8 @@ class IocSchema(ma.SQLAlchemyAutoSchema):
     It also includes methods for verifying the format of the IOC value and merging custom attributes.
 
     """
+    _pinned_identity_field = 'ioc_id'
+    _pinned_case_field = 'case_id'
     ioc_value: str = auto_field('ioc_value', required=True, validate=Length(min=1), allow_none=False)
     ioc_enrichment: Optional[Dict[str, Any]] = auto_field('ioc_enrichment', required=False)
     ioc_type: Optional[IocTypeSchema] = ma.Nested(IocTypeSchema, required=False)
@@ -1266,7 +1337,7 @@ class UserFullSchema(ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class EventSchema(ma.SQLAlchemyAutoSchema):
+class EventSchema(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
     """Schema for serializing and deserializing Event objects.
 
     This schema defines the fields to include when serializing and deserializing Event objects.
@@ -1275,6 +1346,8 @@ class EventSchema(ma.SQLAlchemyAutoSchema):
     of the event.
 
     """
+    _pinned_identity_field = 'event_id'
+    _pinned_case_field = 'case_id'
     event_title: str = auto_field('event_title', required=True, validate=Length(min=2), allow_none=False)
     event_assets: List[int] = fields.List(fields.Integer, required=True, allow_none=False)
     event_iocs: List[int] = fields.List(fields.Integer, required=True, allow_none=False)
@@ -1979,7 +2052,7 @@ class EvidenceTypeSchema(ma.SQLAlchemyAutoSchema):
         return data
 
 
-class CaseSchema(ma.SQLAlchemyAutoSchema):
+class CaseSchema(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
     """Schema for serializing and deserializing Case objects.
 
     This schema defines the fields to include when serializing and deserializing Case objects.
@@ -1987,6 +2060,7 @@ class CaseSchema(ma.SQLAlchemyAutoSchema):
     initial date, and classification ID.
 
     """
+    _pinned_identity_field = 'case_id'
     case_name: str = auto_field('name', required=True, validate=Length(min=2), allow_none=False)
     case_description: str = auto_field('description', required=True, validate=Length(min=2))
     case_soc_id: int = auto_field('soc_id', required=True)
@@ -2329,13 +2403,15 @@ class TaskStatusSchema(ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class CaseTaskSchema(ma.SQLAlchemyAutoSchema):
+class CaseTaskSchema(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
     """Schema for serializing and deserializing CaseTask objects.
 
     This schema defines the fields to include when serializing and deserializing CaseTask objects.
     It includes fields for the task title, task status ID, task assignees ID, task assignees, and CSRF token.
 
     """
+    _pinned_identity_field = 'id'
+    _pinned_case_field = 'task_case_id'
     task_title: str = auto_field('task_title', required=True, validate=Length(min=2), allow_none=False)
     task_status_id: int = auto_field('task_status_id', required=True)
     task_assignees_id: Optional[List[int]] = fields.List(fields.Integer, required=False, allow_none=True)
@@ -2439,13 +2515,15 @@ class CaseTaskSchema(ma.SQLAlchemyAutoSchema):
         return data
 
 
-class CaseEvidenceSchema(ma.SQLAlchemyAutoSchema):
+class CaseEvidenceSchema(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
     """Schema for serializing and deserializing CaseEvidence objects.
 
     This schema defines the fields to include when serializing and deserializing CaseEvidence objects.
     It includes fields for the filename and CSRF token.
 
     """
+    _pinned_identity_field = 'id'
+    _pinned_case_field = 'case_id'
     filename: str = auto_field('filename', required=True, validate=Length(min=2), allow_none=False)
     type = ma.Nested(EvidenceTypeSchema)
     user = ma.Nested(UserSchema, only=['id', 'user_name', 'user_login', 'user_email'])

@@ -349,6 +349,8 @@ def iris_case_notes_update(args: dict) -> dict:
         note = _get_note_in_case(args['note_identifier'], args['case_identifier'])
         payload = dict(args['payload'])
         payload['note_id'] = note.note_id
+        if 'directory_id' in payload:
+            _note_schema.verify_directory_id(payload, caseid=note.note_case_id)
         _note_schema.load(payload, partial=True, instance=note)
         note = notes_update(iris_current_user, note)
     except ObjectNotFoundError as exc:

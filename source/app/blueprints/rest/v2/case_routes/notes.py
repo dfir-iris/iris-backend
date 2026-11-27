@@ -183,6 +183,8 @@ class NotesOperations:
             request_data = call_deprecated_on_preload_modules_hook('note_update', request.get_json(),
                                                                    note.note_case_id)
             request_data['note_id'] = note.note_id
+            if 'directory_id' in request_data:
+                self._schema.verify_directory_id(request_data, caseid=note.note_case_id)
             self._schema.load(request_data, partial=True, instance=note)
             note = notes_update(iris_current_user, note)
 
