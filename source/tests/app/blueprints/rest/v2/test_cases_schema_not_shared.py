@@ -104,6 +104,7 @@ class TestCreateBuildsItsOwnSchema(_SchemaIsolationTestCase):
         patch(f'{_CASES_MODULE}.call_deprecated_on_preload_modules_hook',
               side_effect=lambda _hook, data: data).start()
         patch(f'{_CASES_MODULE}.cases_create', return_value=self.case).start()
+        patch(f'{_CASES_MODULE}.ac_current_user_has_customer_access', return_value=True).start()
 
     def _create(self):
         body = {

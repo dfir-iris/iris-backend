@@ -258,6 +258,8 @@ def api_add_case():
     try:
         request_data = call_deprecated_on_preload_modules_hook('case_create', request.get_json())
         case = case_schema.load(request_data)
+        if not ac_current_user_has_customer_access(case.client_id):
+            return ac_api_return_access_denied()
         case_template_id = request_data.pop('case_template_id', None)
         result = cases_create(iris_current_user, case, case_template_id)
         return response_success('Case created', data=case_schema.dump(result))

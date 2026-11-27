@@ -327,6 +327,8 @@ def iris_cases_create(args: dict) -> dict:
         payload['case_template_id'] = args['case_template_id']
     try:
         case = _case_schema.load(payload, session=db.session)
+        if not ac_current_user_has_customer_access(case.client_id):
+            raise MCPError(protocol.IRIS_ACCESS_DENIED, f'Not entitled to customer #{case.client_id}.')
         template_id = payload.pop('case_template_id', None)
         case = cases_create(iris_current_user, case, template_id)
     except ValidationError as exc:
