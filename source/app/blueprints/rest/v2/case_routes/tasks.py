@@ -104,8 +104,7 @@ class TasksOperations:
             if task.task_case_id != case_identifier:
                 raise ObjectNotFoundError()
 
-            if not ac_fast_check_current_user_has_case_access(task.task_case_id,
-                                                              [CaseAccessLevel.read_only, CaseAccessLevel.full_access]):
+            if not ac_fast_check_current_user_has_case_access(task.task_case_id, [CaseAccessLevel.full_access]):
                 return ac_api_return_access_denied(caseid=task.task_case_id)
 
             case_identifier = task.task_case_id

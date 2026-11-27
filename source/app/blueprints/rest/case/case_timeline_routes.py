@@ -432,7 +432,7 @@ def case_delete_event(cur_id, caseid):
     call_modules_hook('on_preload_event_delete', cur_id, caseid=caseid)
 
     event = get_case_event(cur_id)
-    if not event:
+    if not event or event.case_id != caseid:
         return response_error('Not a valid event ID for this case')
 
     events_delete(iris_current_user, event)
@@ -448,7 +448,7 @@ def case_delete_event(cur_id, caseid):
 @ac_api_requires()
 def event_flag(cur_id, caseid):
     event = get_case_event(cur_id)
-    if not event:
+    if not event or event.case_id != caseid:
         return response_error("Invalid event ID for this case")
 
     event.event_is_flagged = not event.event_is_flagged
@@ -465,7 +465,7 @@ def event_flag(cur_id, caseid):
 @ac_api_requires()
 def event_view(cur_id, caseid):
     event = get_case_event(cur_id)
-    if not event:
+    if not event or event.case_id != caseid:
         return response_error('Invalid event ID for this case')
 
     event_schema = EventSchema()
@@ -489,7 +489,7 @@ def event_view(cur_id, caseid):
 def case_edit_event(cur_id, caseid):
     try:
         event = get_case_event(cur_id)
-        if not event:
+        if not event or event.case_id != caseid:
             return response_error("Invalid event ID for this case")
 
         request_data = call_deprecated_on_preload_modules_hook('event_update', request.get_json(), caseid)
@@ -564,7 +564,7 @@ def case_duplicate_event(cur_id, caseid):
     try:
         event_schema = EventSchema()
         old_event = get_case_event(cur_id)
-        if not old_event:
+        if not old_event or old_event.case_id != caseid:
             return response_error("Invalid event ID for this case")
 
         # Create new Event

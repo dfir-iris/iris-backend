@@ -242,6 +242,8 @@ def deprecated_case_view_ioc(cur_id, caseid):
     ioc_schema = IocSchema()
     try:
         ioc = iocs_get(cur_id)
+        if ioc.case_id != caseid:
+            return response_error('Invalid IOC identifier')
 
         return response_success(data=ioc_schema.dump(ioc))
     except ObjectNotFoundError:
@@ -257,6 +259,8 @@ def case_update_ioc(cur_id, caseid):
 
     try:
         ioc = iocs_get(cur_id)
+        if ioc.case_id != caseid:
+            return response_error('Not a valid IOC for this case')
 
         request_data = call_deprecated_on_preload_modules_hook('ioc_update', request.get_json(), ioc.case_id)
 
@@ -266,6 +270,9 @@ def case_update_ioc(cur_id, caseid):
         ioc_sc = ioc_schema.load(request_data, instance=ioc, partial=True)
         ioc = iocs_update(ioc, ioc_sc)
         return response_success(f'Updated ioc "{ioc.ioc_value}"', data=ioc_schema.dump(ioc))
+
+    except ObjectNotFoundError:
+        return response_error('Not a valid IOC for this case')
 
     except ValidationError as e:
         return response_error('Data error', e.messages)

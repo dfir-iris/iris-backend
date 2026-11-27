@@ -32,7 +32,6 @@ from app.business.notes import notes_list_revisions
 from app.business.notes import notes_get_revision
 from app.business.notes import notes_delete_revision
 from app.business.notes import notes_update
-from app.business.notes import notes_get
 from app.business.notes import notes_delete
 from app.business.notes import notes_check_writable
 from app.business.notes_directories import notes_directories_check_can_receive
@@ -120,7 +119,7 @@ def case_note_detail(cur_id, caseid):
 @ac_api_requires()
 def case_note_delete(cur_id, caseid):
     note = get_note(cur_id)
-    if not note:
+    if not note or note.note_case_id != caseid:
         return response_error('Invalid note ID for this case')
 
     try:
@@ -141,12 +140,17 @@ def case_note_delete(cur_id, caseid):
 def case_note_save(cur_id, caseid):
     addnote_schema = CaseNoteSchema()
 
+    note = get_note(cur_id)
+    if not note or note.note_case_id != caseid:
+        return response_error('Invalid note ID for this case')
+
     try:
-        note = notes_get(cur_id)
         notes_check_writable(note)
         request_data = call_modules_hook('on_preload_note_update', request.get_json(), caseid=note.note_case_id)
 
         request_data['note_id'] = note.note_id
+        if 'directory_id' in request_data:
+            addnote_schema.verify_directory_id(request_data, caseid=note.note_case_id)
         addnote_schema.load(request_data, partial=True, instance=note)
         note = notes_update(iris_current_user, note)
 
@@ -164,6 +168,9 @@ def case_note_save(cur_id, caseid):
 @ac_api_requires()
 def case_note_list_history(cur_id, caseid):
     note_version_sc = CaseNoteRevisionSchema(many=True)
+    note = get_note(cur_id)
+    if not note or note.note_case_id != caseid:
+        return response_error('Invalid note ID for this case')
 
     try:
 
@@ -181,6 +188,9 @@ def case_note_list_history(cur_id, caseid):
 @ac_api_requires()
 def case_note_revision(cur_id, revision_id, caseid):
     note_version_sc = CaseNoteRevisionSchema()
+    note = get_note(cur_id)
+    if not note or note.note_case_id != caseid:
+        return response_error('Invalid note ID for this case')
 
     try:
 
@@ -197,6 +207,10 @@ def case_note_revision(cur_id, revision_id, caseid):
 @ac_requires_case_identifier(CaseAccessLevel.full_access)
 @ac_api_requires()
 def case_note_revision_delete(cur_id, revision_id, caseid):
+    note = get_note(cur_id)
+    if not note or note.note_case_id != caseid:
+        return response_error('Invalid note ID for this case')
+
     try:
 
         notes_delete_revision(cur_id, revision_id)
@@ -271,7 +285,7 @@ def case_directory_update(dir_id, caseid):
     try:
 
         directory = get_directory(dir_id)
-        if not directory:
+        if not directory or directory.case_id != caseid:
             return response_error(msg="Invalid directory ID")
 
         notes_directories_check_writable(directory)
@@ -312,7 +326,7 @@ def case_directory_delete(dir_id, caseid):
     try:
 
         directory = get_directory(dir_id)
-        if not directory:
+        if not directory or directory.case_id != caseid:
             return response_error(msg="Invalid directory ID")
 
         notes_directories_check_writable(directory)

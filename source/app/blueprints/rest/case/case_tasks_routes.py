@@ -29,7 +29,6 @@ from app.blueprints.iris_user import iris_current_user
 from app.models.errors import BusinessProcessingError
 from app.business.tasks import tasks_delete
 from app.business.tasks import tasks_create
-from app.business.tasks import tasks_get
 from app.business.tasks import tasks_update
 from app.datamgmt.case.case_tasks_db import add_comment_to_task
 from app.datamgmt.case.case_tasks_db import delete_task_comment
@@ -94,7 +93,7 @@ def case_get_tasks_state(caseid: int):
 @ac_api_requires()
 def case_task_status_update(cur_id: int, caseid: int):
     task = get_task(task_id=cur_id)
-    if not task:
+    if not task or task.task_case_id != caseid:
         return response_error("Invalid task ID for this case")
 
     if request.is_json:
@@ -141,7 +140,7 @@ def deprecated_case_add_task(caseid: int):
 @ac_api_requires()
 def deprecated_case_task_view(cur_id: int, caseid: int):
     task = get_task(task_id=cur_id)
-    if not task:
+    if not task or task.task_case_id != caseid:
         return response_error('Invalid task ID for this case')
 
     task_schema = CaseTaskSchema()
@@ -157,7 +156,7 @@ def deprecated_case_edit_task(cur_id: int, caseid: int):
     task_schema = CaseTaskSchema()
     try:
         task = get_task(task_id=cur_id)
-        if not task:
+        if not task or task.task_case_id != caseid:
             return response_error(msg='Invalid task ID for this case')
 
         case_identifier = task.task_case_id
@@ -184,8 +183,11 @@ def deprecated_case_edit_task(cur_id: int, caseid: int):
 @ac_requires_case_identifier(CaseAccessLevel.full_access)
 @ac_api_requires()
 def deprecated_case_delete_task(cur_id: int, caseid: int):
+    task = get_task(task_id=cur_id)
+    if not task or task.task_case_id != caseid:
+        return response_error('Invalid task ID for this case')
+
     try:
-        task = tasks_get(identifier=cur_id)
         tasks_delete(task)
         return response_success('Task deleted')
     except BusinessProcessingError as e:

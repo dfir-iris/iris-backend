@@ -104,7 +104,7 @@ def case_add_rfile(caseid):
 @ac_api_requires()
 def case_get_evidence(cur_id, caseid):
     crf = get_rfile(cur_id)
-    if not crf:
+    if not crf or crf.case_id != caseid:
         return response_error("Invalid evidence ID for this case")
 
     evidence_schema = CaseEvidenceSchema()
@@ -119,7 +119,7 @@ def case_edit_rfile(cur_id, caseid):
     evidence_schema = CaseEvidenceSchema()
     try:
         crf = get_rfile(cur_id)
-        if not crf:
+        if not crf or crf.case_id != caseid:
             return response_error('Invalid evidence ID for this case')
 
         request_data = call_deprecated_on_preload_modules_hook('evidence_update', request.get_json(), crf.case_id)
@@ -143,7 +143,7 @@ def case_edit_rfile(cur_id, caseid):
 @ac_api_requires()
 def case_delete_rfile(cur_id, caseid):
     crf = get_rfile(cur_id)
-    if not crf:
+    if not crf or crf.case_id != caseid:
         return response_error('Invalid evidence ID for this case')
 
     evidences_delete(crf)
