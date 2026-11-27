@@ -24,6 +24,7 @@ from app.blueprints.access_controls import ac_api_requires
 from app.blueprints.responses import response_success
 from app.blueprints.rest.endpoints import endpoint_deprecated
 from app.business.search import search
+from app.blueprints.iris_user import iris_current_user
 
 search_rest_blueprint = Blueprint('search_rest', __name__)
 
@@ -37,6 +38,6 @@ def search_file_post():
     search_value = jsdata.get('search_value')
     search_type = jsdata.get('search_type')
 
-    files = search(search_type, search_value)
+    files = search(search_type, search_value, iris_current_user.id)
 
     return response_success('Results fetched', files)

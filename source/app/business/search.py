@@ -68,15 +68,15 @@ def _annotate(rows, search_type):
     return rows
 
 
-def search(search_type, search_value):
+def search(search_type, search_value, user_id):
     """Backwards-compatible single-type search used by the legacy
-    /search route. Returns a list of raw row dicts (no annotation, no
-    access scoping).
+    /search route. Returns a list of raw row dicts (no annotation),
+    scoped like `search_across` to the cases the user can access.
     """
     track_activity(f'started a global search for {search_value} on {search_type}')
 
     if search_type in _SEARCHERS:
-        return _SEARCHERS[search_type](search_value)
+        return _SEARCHERS[search_type](search_value, user_list_cases_view(user_id))
     return []
 
 
