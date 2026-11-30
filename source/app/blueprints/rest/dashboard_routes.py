@@ -42,6 +42,7 @@ from app.datamgmt.case.case_tasks_db import list_user_tasks
 from app.forms import CaseGlobalTaskForm
 from app.iris_engine.module_handler.module_handler import call_modules_hook
 from app.iris_engine.utils.tracker import track_activity
+from app.models.authorization import CaseAccessLevel
 from app.models.authorization import User
 from app.models.cases import Cases
 from app.models.models import CaseTasks
@@ -52,6 +53,8 @@ from app.schema.marshables import CaseDetailsSchema
 from app.schema.marshables import GlobalTasksSchema
 from app.blueprints.access_controls import ac_requires_case_identifier
 from app.blueprints.access_controls import ac_api_requires
+from app.blueprints.access_controls import ac_api_return_access_denied
+from app.blueprints.access_controls import ac_fast_check_current_user_has_case_access
 from app.blueprints.responses import response_error
 from app.blueprints.responses import response_success
 from app.blueprints.access_controls import is_authentication_oidc
@@ -186,6 +189,11 @@ def utask_statusupdate(caseid):
         return response_error("Invalid request")
 
     case_id = jsdata.get('case_id') if jsdata.get('case_id') else caseid
+    # The case comes from the body, not from the cid the decorator resolved,
+    # so the access check has to be made here, on that case.
+    if not ac_fast_check_current_user_has_case_access(case_id, [CaseAccessLevel.full_access]):
+        return ac_api_return_access_denied(caseid=case_id)
+
     task_id = jsdata.get('task_id')
     task = CaseTasks.query.filter(
         CaseTasks.id == task_id, CaseTasks.task_case_id == case_id).first()
