@@ -59,6 +59,7 @@ from app.business.users import api_keys_create
 from app.business.users import api_keys_list
 from app.business.users import api_keys_revoke
 from app.business.users import users_create
+from app.business.users import users_deactivate
 from app.business.users import users_delete
 from app.business.users import users_get
 from app.business.users import users_reset_mfa
@@ -484,9 +485,7 @@ def deactivate_user(identifier: int) -> Response:
     user, err = _require_user(identifier, mutating=True)
     if err is not None:
         return err
-    user.active = False
-    db.session.commit()
-    track_activity(f'user {user.user} deactivated', ctx_less=True)
+    user = users_deactivate(user)
     return response_api_success(Users()._schema.dump(user))
 
 

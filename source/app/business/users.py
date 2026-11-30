@@ -45,6 +45,7 @@ from app.datamgmt.manage.manage_users_db import remove_cases_access_from_user as
 from app.datamgmt.manage.manage_users_db import update_user_customers as update_user_customers
 from app.datamgmt.manage.manage_users_db import update_user_groups as update_user_groups
 from app.datamgmt.comments import user_has_comments
+from app.datamgmt.manage.manage_user_auth_sessions_db import user_auth_sessions_revoke_all_of_user
 from app.datamgmt.ai_workflows.ai_workflows_business_db import ai_workflows_business_db_count_owned
 from app.iris_engine.utils.tracker import track_activity
 
@@ -126,7 +127,20 @@ def users_get_active(user_id) -> User:
 
 def users_update(user: User, user_password: str) -> User:
     user = update_user(user, password=user_password)
+    if not user.active:
+        user_auth_sessions_revoke_all_of_user(user.id)
     track_activity(f'updated user {user.user}', ctx_less=True)
+    return user
+
+
+def users_deactivate(user: User) -> User:
+    """Disable the account and close every session it holds, so tokens
+    issued before the deactivation stop working immediately and stay dead
+    if the account is reactivated later."""
+    user.active = False
+    db.session.commit()
+    user_auth_sessions_revoke_all_of_user(user.id)
+    track_activity(f'user {user.user} deactivated', ctx_less=True)
     return user
 
 

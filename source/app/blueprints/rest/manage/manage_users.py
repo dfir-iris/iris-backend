@@ -46,6 +46,7 @@ from app.schema.marshables import UserSchema
 from app.schema.marshables import BasicUserSchema
 from app.schema.marshables import UserFullSchema
 from app.business.groups import groups_exist
+from app.business.users import users_deactivate
 
 from app.blueprints.access_controls import ac_api_requires
 from app.blueprints.access_controls import ac_api_return_access_denied
@@ -395,11 +396,9 @@ def deactivate_user_api(cur_id):
     if iris_current_user.id == cur_id:
         return response_error('We do not recommend deactivating yourself for obvious reasons')
 
-    user.active = False
-    db.session.commit()
+    user = users_deactivate(user)
     user_schema = UserSchema()
 
-    track_activity(f"user {user.user} deactivated", ctx_less=True)
     return response_success("User deactivated", data=user_schema.dump(user))
 
 

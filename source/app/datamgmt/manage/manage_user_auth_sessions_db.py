@@ -28,6 +28,7 @@ import uuid
 from datetime import datetime
 
 from app.db import db
+from app.models.authorization import User
 from app.models.authorization import UserAuthSession
 
 
@@ -52,18 +53,25 @@ def user_auth_sessions_create(user_id: int, refresh_jti: str, is_oidc: bool = Fa
 
 
 def user_auth_sessions_get_live(sid: str):
-    """The family named by `sid` if it has not been revoked, else None.
+    """The family named by `sid` if it has not been revoked and its user is
+    still active, else None.
 
-    Deliberately a single probe on the unique index over `sid`: this is
-    called once per authenticated request, so anything more than one
-    lookup here is felt across the whole API.
+    Deliberately a single probe on the unique index over `sid` (joined to
+    the user's primary key): this is called once per authenticated
+    request, so anything more than one lookup here is felt across the
+    whole API. The join is what makes a deactivated account stop
+    authenticating on its very next request, whatever path flipped
+    `User.active`, instead of after its access token expires.
     """
     if not sid:
         return None
 
-    return UserAuthSession.query.filter(
+    return UserAuthSession.query.join(
+        User, User.id == UserAuthSession.user_id
+    ).filter(
         UserAuthSession.sid == sid,
-        UserAuthSession.revoked_at.is_(None)
+        UserAuthSession.revoked_at.is_(None),
+        User.active.is_(True)
     ).first()
 
 
@@ -101,3 +109,18 @@ def user_auth_sessions_revoke(sid: str) -> bool:
     db.session.commit()
 
     return True
+
+
+def user_auth_sessions_revoke_all_of_user(user_id: int) -> int:
+    """Close every live family of `user_id` and return how many were closed.
+
+    Used when an account is deactivated, so that reactivating it later
+    does not bring its old tokens back to life.
+    """
+    revoked = UserAuthSession.query.filter(
+        UserAuthSession.user_id == user_id,
+        UserAuthSession.revoked_at.is_(None)
+    ).update({UserAuthSession.revoked_at: datetime.utcnow()}, synchronize_session=False)
+    db.session.commit()
+
+    return revoked

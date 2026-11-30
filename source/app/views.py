@@ -188,7 +188,12 @@ def register_blueprints(app):
 
 # provide login manager with load_user callback
 def load_user(user_id):
-    return User.query.get(int(user_id))
+    # A deactivated account must not keep authenticating through a session
+    # cookie issued before the deactivation.
+    return User.query.filter(
+        User.id == int(user_id),
+        User.active == True
+    ).first()
 
 
 def _get_user_by_api_key(api_key):
