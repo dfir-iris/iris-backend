@@ -607,6 +607,9 @@ class CaseNoteSchema(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
     # read-only war-room mirror, null for a plain case note.
     mirror = fields.Method('_get_mirror', dump_only=True)
 
+    # Server-maintained audit trail (add_obj_history_entry): never loaded.
+    modification_history = auto_field('modification_history', dump_only=True)
+
     class Meta:
         model = Notes
         load_instance = True
@@ -878,6 +881,9 @@ class CaseAssetsSchema(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
     # "Asset status" timeline.
     flags = fields.Nested('CaseAssetFlagSchema', many=True, dump_only=True)
 
+    # Server-maintained audit trail (add_obj_history_entry): never loaded.
+    modification_history = auto_field('modification_history', dump_only=True)
+
     class Meta:
         model = CaseAssets
         sqla_session = db.session
@@ -1138,6 +1144,9 @@ class IocSchemaForAPIV2(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
 
     link = ma.Method('get_link')
 
+    # Server-maintained audit trail (add_obj_history_entry): never loaded.
+    modification_history = auto_field('modification_history', dump_only=True)
+
     class Meta:
         model = Ioc
         sqla_session = db.session
@@ -1236,6 +1245,9 @@ class IocSchema(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
     # for their IOC list) needs the name to display without a second
     # round-trip to /manage/tlp.
     tlp = ma.Nested(TlpSchema, dump_only=True)
+
+    # Server-maintained audit trail (add_obj_history_entry): never loaded.
+    modification_history = auto_field('modification_history', dump_only=True)
 
     class Meta:
         model = Ioc
@@ -1360,7 +1372,7 @@ class EventSchema(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
     event_tz: str = fields.String(required=True, allow_none=False)
     event_category_id: int = ma.Method('get_event_category_id')
     event_date_wtz: datetime = fields.DateTime("%Y-%m-%dT%H:%M:%S.%f", required=False, allow_none=False)
-    modification_history: str = auto_field('modification_history', required=False, readonly=True)
+    modification_history: str = auto_field('modification_history', dump_only=True)
     event_comments_map: List[int] = fields.List(fields.Integer, required=False, allow_none=True)
     event_sync_iocs_assets: bool = fields.Boolean(required=False)
     children = fields.Nested('EventSchema', many=True, required=False)
@@ -1530,6 +1542,9 @@ class DSFileSchema(ma.SQLAlchemyAutoSchema):
     file_description: str = auto_field('file_description', allow_none=False)
     file_content: Optional[bytes] = fields.Raw(required=False)
     file_local_name: Optional[str] = auto_field('file_local_name', required=False, load_only=True)
+
+    # Server-maintained audit trail (add_obj_history_entry): never loaded.
+    modification_history = auto_field('modification_history', dump_only=True)
 
     class Meta:
         model = DataStoreFile
@@ -2074,6 +2089,9 @@ class CaseSchema(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
     review_status: Optional[str] = auto_field('review_status', required=False, allow_none=True)
     severity_id: Optional[int] = auto_field('severity_id', required=False, allow_none=True)
 
+    # Server-maintained audit trail (add_obj_history_entry): never loaded.
+    modification_history = auto_field('modification_history', dump_only=True)
+
     class Meta:
         model = Cases
         include_fk = True
@@ -2419,6 +2437,9 @@ class CaseTaskSchema(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
     status = ma.Nested(TaskStatusSchema)
     case = ma.Nested(CaseSchema, only=['case_name', 'case_id'])
 
+    # Server-maintained audit trail (add_obj_history_entry): never loaded.
+    modification_history = auto_field('modification_history', dump_only=True)
+
     class Meta:
         model = CaseTasks
         load_instance = True
@@ -2527,6 +2548,9 @@ class CaseEvidenceSchema(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
     filename: str = auto_field('filename', required=True, validate=Length(min=2), allow_none=False)
     type = ma.Nested(EvidenceTypeSchema)
     user = ma.Nested(UserSchema, only=['id', 'user_name', 'user_login', 'user_email'])
+
+    # Server-maintained audit trail (add_obj_history_entry): never loaded.
+    modification_history = auto_field('modification_history', dump_only=True)
 
     class Meta:
         model = CaseReceivedFile
@@ -2829,6 +2853,9 @@ class AlertSchema(ma.SQLAlchemyAutoSchema):
     clusters = fields.Method('_cluster_ids', dump_only=True)
     investigation_flow = fields.Method('_flow_summary', dump_only=True)
 
+    # Server-maintained audit trail (add_obj_history_entry): never loaded.
+    modification_history = auto_field('modification_history', dump_only=True)
+
     class Meta:
         model = Alert
         include_relationships = True
@@ -3090,6 +3117,9 @@ class CaseDetailsSchema(ma.SQLAlchemyAutoSchema):
     status_name = ma.Method('get_status_name')
     protagonists = ma.Method('get_protagonists')
 
+    # Server-maintained audit trail (add_obj_history_entry): never loaded.
+    modification_history = auto_field('modification_history', dump_only=True)
+
     class Meta:
         model = Cases
         include_fk = True
@@ -3309,6 +3339,9 @@ class AlertClusterSchema(ma.SQLAlchemyAutoSchema):
     alert_ids = fields.Method('_alert_ids', dump_only=True)
     investigation_flow = fields.Method('_flow_summary', dump_only=True)
     source_rule = fields.Method('_source_rule_summary', dump_only=True)
+
+    # Server-maintained audit trail (add_obj_history_entry): never loaded.
+    modification_history = auto_field('modification_history', dump_only=True)
 
     class Meta:
         model = AlertCluster

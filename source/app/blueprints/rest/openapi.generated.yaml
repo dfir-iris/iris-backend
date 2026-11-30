@@ -27302,6 +27302,10 @@ components:
         cases: {}
         clusters: {}
         investigation_flow: {}
+        modification_history:
+          type:
+          - object
+          - 'null'
         alert_id:
           type: integer
           format: int64
@@ -27356,10 +27360,6 @@ components:
           type:
           - integer
           - 'null'
-        modification_history:
-          type:
-          - object
-          - 'null'
         alert_customer_id:
           type: integer
         alert_classification_id:
@@ -27399,6 +27399,10 @@ components:
         alert_ids: {}
         investigation_flow: {}
         source_rule: {}
+        modification_history:
+          type:
+          - object
+          - 'null'
         cluster_id:
           type: integer
           format: int64
@@ -27441,10 +27445,6 @@ components:
         cluster_investigation_flow_id:
           type:
           - integer
-          - 'null'
-        modification_history:
-          type:
-          - object
           - 'null'
     AlertClusterInvestigationProgress:
       type: object
@@ -27512,10 +27512,6 @@ components:
         cluster_investigation_flow_id:
           type:
           - integer
-          - 'null'
-        modification_history:
-          type:
-          - object
           - 'null'
       required:
       - cluster_customer_id
@@ -27618,10 +27614,6 @@ components:
         alert_owner_id:
           type:
           - integer
-          - 'null'
-        modification_history:
-          type:
-          - object
           - 'null'
         alert_customer_id:
           type: integer
@@ -27919,6 +27911,10 @@ components:
           type:
           - integer
           - 'null'
+        modification_history:
+          type:
+          - object
+          - 'null'
         case_id:
           type: integer
           format: int64
@@ -27960,10 +27956,6 @@ components:
         review_status_id:
           type:
           - integer
-          - 'null'
-        modification_history:
-          type:
-          - object
           - 'null'
       required:
       - case_customer
@@ -28042,6 +28034,10 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/CaseAssetFlag'
+        modification_history:
+          type:
+          - object
+          - 'null'
         asset_id:
           type: integer
           format: int64
@@ -28095,10 +28091,6 @@ components:
           - integer
           - 'null'
         custom_attributes:
-          type:
-          - object
-          - 'null'
-        modification_history:
           type:
           - object
           - 'null'
@@ -28186,10 +28178,6 @@ components:
           - integer
           - 'null'
         custom_attributes:
-          type:
-          - object
-          - 'null'
-        modification_history:
           type:
           - object
           - 'null'
@@ -28341,6 +28329,10 @@ components:
           $ref: '#/components/schemas/Severity'
         status_name: {}
         protagonists: {}
+        modification_history:
+          type:
+          - object
+          - 'null'
         case_id:
           type: integer
           format: int64
@@ -28412,10 +28404,6 @@ components:
           type:
           - integer
           - 'null'
-        modification_history:
-          type:
-          - object
-          - 'null'
       description: Schema for serializing and deserializing Case objects in details.
     CaseEvidence:
       type: object
@@ -28428,6 +28416,10 @@ components:
           $ref: '#/components/schemas/EvidenceType'
         user:
           $ref: '#/components/schemas/User'
+        modification_history:
+          type:
+          - object
+          - 'null'
         id:
           type: integer
           format: int64
@@ -28484,10 +28476,6 @@ components:
           - object
           - 'null'
         chain_of_custody:
-          type:
-          - object
-          - 'null'
-        modification_history:
           type:
           - object
           - 'null'
@@ -28560,10 +28548,6 @@ components:
           type:
           - object
           - 'null'
-        modification_history:
-          type:
-          - object
-          - 'null'
       required:
       - filename
       description: Schema for serializing and deserializing CaseEvidence objects.
@@ -28587,6 +28571,10 @@ components:
           - 'null'
           format: int64
         mirror: {}
+        modification_history:
+          type:
+          - object
+          - 'null'
         note_id:
           type: integer
           format: int64
@@ -28626,10 +28614,6 @@ components:
         directory_id:
           type:
           - integer
-          - 'null'
-        modification_history:
-          type:
-          - object
           - 'null'
       description: Schema for serializing and deserializing CaseNote objects.
     CaseNoteDirectory:
@@ -28716,10 +28700,6 @@ components:
         directory_id:
           type:
           - integer
-          - 'null'
-        modification_history:
-          type:
-          - object
           - 'null'
       description: Schema for serializing and deserializing CaseNote objects.
     CaseNoteRevision:
@@ -28987,6 +28967,10 @@ components:
           $ref: '#/components/schemas/TaskStatus'
         case:
           $ref: '#/components/schemas/Case'
+        modification_history:
+          type:
+          - object
+          - 'null'
         id:
           type: integer
           format: int64
@@ -29033,10 +29017,6 @@ components:
           - integer
           - 'null'
         custom_attributes:
-          type:
-          - object
-          - 'null'
-        modification_history:
           type:
           - object
           - 'null'
@@ -29117,10 +29097,6 @@ components:
           - integer
           - 'null'
         custom_attributes:
-          type:
-          - object
-          - 'null'
-        modification_history:
           type:
           - object
           - 'null'
@@ -29642,6 +29618,10 @@ components:
           - string
           - 'null'
         file_content: {}
+        modification_history:
+          type:
+          - object
+          - 'null'
         file_id:
           type: integer
           format: int64
@@ -29682,10 +29662,6 @@ components:
           - 'null'
         added_by_user_id:
           type: integer
-        modification_history:
-          type:
-          - object
-          - 'null'
         file_case_id:
           type: integer
       required:
@@ -29862,10 +29838,6 @@ components:
         event_date_wtz:
           type: string
           format: date-time
-        modification_history:
-          type:
-          - object
-          - 'null'
         event_comments_map:
           type:
           - array
@@ -30226,6 +30198,10 @@ components:
           $ref: '#/components/schemas/IocType'
         tlp:
           $ref: '#/components/schemas/Tlp'
+        modification_history:
+          type:
+          - object
+          - 'null'
         ioc_id:
           type: integer
           format: int64
@@ -30257,10 +30233,6 @@ components:
           - integer
           - 'null'
         custom_attributes:
-          type:
-          - object
-          - 'null'
-        modification_history:
           type:
           - object
           - 'null'
@@ -30316,10 +30288,6 @@ components:
           type:
           - object
           - 'null'
-        modification_history:
-          type:
-          - object
-          - 'null'
         case_id:
           type:
           - integer
@@ -30343,6 +30311,10 @@ components:
         tlp:
           $ref: '#/components/schemas/Tlp'
         link: {}
+        modification_history:
+          type:
+          - object
+          - 'null'
         ioc_id:
           type: integer
           format: int64
@@ -30374,10 +30346,6 @@ components:
           - integer
           - 'null'
         custom_attributes:
-          type:
-          - object
-          - 'null'
-        modification_history:
           type:
           - object
           - 'null'
@@ -30430,10 +30398,6 @@ components:
           - integer
           - 'null'
         custom_attributes:
-          type:
-          - object
-          - 'null'
-        modification_history:
           type:
           - object
           - 'null'
