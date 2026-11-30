@@ -24,6 +24,7 @@ from marshmallow.exceptions import ValidationError
 
 from app.blueprints.access_controls import ac_api_requires
 from app.blueprints.access_controls import ac_current_user_has_customer_access
+from app.blueprints.access_controls import ac_fast_check_current_user_has_case_access
 from app.blueprints.access_controls import ac_current_user_has_permission
 from app.blueprints.rest.api_doc import api_doc
 from app.blueprints.rest.endpoints import response_api_success
@@ -39,7 +40,6 @@ from app.blueprints.rest.v2.alerts_routes.dim_hooks import alerts_dim_hooks_blue
 from app.blueprints.rest.v2.alerts_routes.investigation_progress import alerts_investigation_progress_blueprint
 from app.blueprints.rest.v2.alerts_routes.iocs import alerts_iocs_blueprint
 from app.blueprints.iris_user import iris_current_user
-from app.business.access_controls import check_ua_case_client
 from app.business.alerts import ALERT_SORT_COLUMNS
 from app.business.alerts import alerts_search
 from app.business.alerts import alerts_search_grouped
@@ -62,6 +62,7 @@ from app.business.alerts_filters import alert_filter_update
 from app.business.alerts_filters import alert_filter_delete
 from app.business.alerts_filters import alert_filter_list
 from app.business.alerts import get_alert_by_id
+from app.models.authorization import CaseAccessLevel
 from app.models.authorization import Permissions
 from app.schema.marshables import AlertSchema
 from app.schema.marshables import AlertClusterSchema
@@ -661,7 +662,7 @@ def merge_alert(identifier):
 
     if not ac_current_user_has_customer_access(alert.alert_customer_id):
         return response_api_error('User not entitled to merge alerts for the client')
-    if not check_ua_case_client(iris_current_user.id, target_case_id):
+    if not ac_fast_check_current_user_has_case_access(target_case_id, [CaseAccessLevel.full_access]):
         return response_api_error('User not entitled to merge alerts for the case')
 
     try:
@@ -696,7 +697,7 @@ def unmerge_alert(identifier):
 
     if not ac_current_user_has_customer_access(alert.alert_customer_id):
         return response_api_error('User not entitled to unmerge alerts for the client')
-    if not check_ua_case_client(iris_current_user.id, target_case_id):
+    if not ac_fast_check_current_user_has_case_access(target_case_id, [CaseAccessLevel.full_access]):
         return response_api_error('User not entitled to unmerge alerts for the case')
 
     try:
@@ -764,7 +765,7 @@ def batch_merge_alerts():
     except ValueError:
         return response_api_error('Invalid alert id')
 
-    if not check_ua_case_client(iris_current_user.id, target_case_id):
+    if not ac_fast_check_current_user_has_case_access(target_case_id, [CaseAccessLevel.full_access]):
         return response_api_error('User not entitled to merge alerts for the case')
 
     for alert_id in alert_ids:

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from app.blueprints.access_controls import (
     ac_current_user_has_customer_access,
+    ac_fast_check_current_user_has_case_access,
     ac_current_user_permissions_mask,
 )
 from app.blueprints.iris_user import iris_current_user
@@ -20,7 +21,6 @@ from app.blueprints.rest.v2.mcp.tools._common import (
     clip_text_field,
     schema_for_view,
 )
-from app.business.access_controls import check_ua_case_client
 from app.business.alerts import (
     alerts_create,
     alerts_escalate,
@@ -31,7 +31,7 @@ from app.business.alerts import (
     alerts_update,
 )
 from app.models.alerts import AlertResolutionStatus, AlertStatus, Severity
-from app.models.authorization import Permissions
+from app.models.authorization import CaseAccessLevel, Permissions
 from app.models.cases import CaseClassification
 from app.business.customers import customers_get
 from app.models.errors import BusinessProcessingError, ObjectNotFoundError, SearchQueryError
@@ -454,9 +454,10 @@ def iris_alerts_merge(args: dict) -> dict:
     alert = _get_alert(args['alert_identifier'])
     target_case_id = args['target_case_id']
     # Same entitlement REST's merge_alert enforces: being allowed to read
-    # the alert says nothing about the *target* case, so without this an
-    # alert could be walked into a case belonging to another customer.
-    if not check_ua_case_client(iris_current_user.id, target_case_id):
+    # the alert says nothing about the *target* case, so the caller needs
+    # full access to that case itself. Customer membership alone is not
+    # enough: it ignores per-case restrictions such as deny_all.
+    if not ac_fast_check_current_user_has_case_access(target_case_id, [CaseAccessLevel.full_access]):
         raise MCPError(
             protocol.IRIS_ACCESS_DENIED,
             f'Not entitled to merge alerts into case #{target_case_id}.',

@@ -43,11 +43,11 @@ from app.datamgmt.alerts.alerts_db import delete_similar_alert_cache
 from app.datamgmt.alerts.alerts_db import delete_alerts
 from app.datamgmt.alerts.alerts_db import create_case_from_alerts
 from app.datamgmt.case.case_db import get_case
-from app.datamgmt.manage.manage_access_control_db import check_ua_case_client
 from app.iris_engine.access_control.utils import ac_set_new_case_access
 from app.iris_engine.module_handler.module_handler import call_modules_hook
 from app.iris_engine.utils.tracker import track_activity
 from app.models.alerts import AlertStatus
+from app.models.authorization import CaseAccessLevel
 from app.models.authorization import Permissions
 from app.schema.marshables import AlertSchema
 from app.schema.marshables import CaseSchema
@@ -56,6 +56,7 @@ from app.schema.marshables import IocSchema
 from app.schema.marshables import CommentSchema
 from app.blueprints.access_controls import ac_api_requires
 from app.blueprints.access_controls import ac_current_user_has_customer_access
+from app.blueprints.access_controls import ac_fast_check_current_user_has_case_access
 from app.blueprints.access_controls import ac_current_user_has_permission
 from app.blueprints.responses import response_error
 from app.util import add_obj_history_entry
@@ -510,7 +511,7 @@ def alerts_merge_route(alert_id) -> Response:
             return response_error('User not entitled to merge alerts for the client', status=403)
 
         # Check if the user has access to the case
-        if not check_ua_case_client(iris_current_user.id, target_case_id):
+        if not ac_fast_check_current_user_has_case_access(target_case_id, [CaseAccessLevel.full_access]):
             return response_error('User not entitled to merge alerts for the case', status=403)
 
         # Merge the alert into a case
@@ -571,7 +572,7 @@ def alerts_unmerge_route(alert_id) -> Response:
             return response_error('User not entitled to unmerge alerts for the client', status=403)
 
         # Check if the user has access to the case
-        if not check_ua_case_client(iris_current_user.id, target_case_id):
+        if not ac_fast_check_current_user_has_case_access(target_case_id, [CaseAccessLevel.full_access]):
             return response_error('User not entitled to unmerge alerts for the case', status=403)
 
         # Unmerge alert from the case
@@ -629,7 +630,7 @@ def alerts_batch_merge_route() -> Response:
     import_as_event: bool = data.get('import_as_event')
     case_tags = data.get('case_tags')
     # Check if the user has access to the case
-    if not check_ua_case_client(iris_current_user.id, target_case_id):
+    if not ac_fast_check_current_user_has_case_access(target_case_id, [CaseAccessLevel.full_access]):
         return response_error('User not entitled to merge alerts for the case', status=403)
 
     try:
