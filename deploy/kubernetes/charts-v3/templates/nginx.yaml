@@ -1,0 +1,54 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: nginx
+spec:
+  selector:
+    app: iris-nginx
+  ports:
+    - name: https
+      port: 443
+      targetPort: 443
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: iris-nginx
+spec:
+  replicas: {{ .Values.replicas.nginx }}
+  selector:
+    matchLabels:
+      app: iris-nginx
+  template:
+    metadata:
+      labels:
+        app: iris-nginx
+    spec:
+      containers:
+        - name: nginx
+          image: {{ printf "%s:%s" .Values.images.nginx (printf "v%s" .Chart.AppVersion) | quote }}
+          envFrom:
+            - configMapRef:
+                name: iris-env
+          env:
+            - name: IRIS_AUTHENTICATION_TYPE
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secretName | quote }}
+                  key: IRIS_AUTHENTICATION_TYPE
+                  optional: true
+          ports:
+            - name: https
+              containerPort: 443
+          readinessProbe:
+            tcpSocket: {port: 443}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          volumeMounts:
+            - name: tls
+              mountPath: /www/certs
+              readOnly: true
+      volumes:
+        - name: tls
+          secret:
+            secretName: {{ .Values.certificates.nginxSecretName }}
