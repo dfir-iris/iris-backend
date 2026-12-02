@@ -17,7 +17,57 @@
 #  Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 from celery import Celery
+from iris_interface.IrisInterfaceStatus import IIStatus
+from kombu.utils.json import dumps
+from kombu.utils.json import loads
+from kombu.utils.json import register_type
+
 from app.configuration import CeleryConfig
+
+_IISTATUS_JSON_MARKER = 'iris_iistatus'
+
+
+def _is_json_encodable(value):
+    try:
+        dumps(value)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def _iistatus_to_json(status):
+    """Module hooks, pipelines and the updater return an ``IIStatus``.
+
+    Since Celery 5.7 the database backend writes results with
+    ``result_serializer`` (json) instead of pickling them, and json has
+    no idea what an ``IIStatus`` is: without this every such task would
+    be stored as a FAILURE carrying an ``EncodeError``. ``data`` is kept
+    only when json can carry it — the bundled modules put merged
+    SQLAlchemy objects in there, and nothing reads them back off a task
+    result.
+    """
+    return {
+        'code': status.code,
+        'message': str(status.message),
+        'data': status.data if _is_json_encodable(status.data) else None,
+        'logs': [entry if _is_json_encodable(entry) else str(entry) for entry in status.logs],
+    }
+
+
+def _iistatus_from_json(value):
+    return IIStatus(code=value['code'], message=value['message'], data=value['data'], logs=value['logs'])
+
+
+register_type(IIStatus, _IISTATUS_JSON_MARKER, _iistatus_to_json, _iistatus_from_json)
+
+
+def celery_result_loads(blob):
+    """Decode a json ``celery_taskmeta.result`` blob, ``IIStatus`` included.
+
+    Only builds plain json values and the types kombu registers (dates,
+    decimals, uuids, ``IIStatus``), so it is safe on untrusted bytes.
+    """
+    return loads(blob)
 
 
 def make_celery(name):

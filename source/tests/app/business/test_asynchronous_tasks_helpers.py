@@ -22,6 +22,7 @@ from app.business.asynchronous_tasks import (
     dim_tasks_get,
 )
 from iris_interface.IrisInterfaceStatus import IIStatus
+from kombu.utils.json import dumps as kombu_dumps
 
 
 class TestGetEngineName(TestCase):
@@ -374,3 +375,59 @@ class TestDimTasksGet(TestCase):
             details = dim_tasks_get('abc-123')
 
         self.assertIn('Danger', details)
+
+
+def _json_blob(value):
+    """A ``celery_taskmeta.result`` as Celery 5.7+ writes it."""
+    return kombu_dumps(value).encode('utf-8')
+
+
+class TestJsonTaskResults(TestCase):
+
+    def test_iistatus_row_reports_success_and_logs(self):
+        row = _make_row(result=_json_blob(IIStatus(code=0x1, message='ok', logs=['line one'])))
+
+        with _patch_lookup(row):
+            details = dim_tasks_get('abc-123')
+
+        self.assertEqual('Success', details['Success'])
+        self.assertEqual(['line one'], details['Logs'])
+
+    def test_failing_iistatus_row_reports_failure(self):
+        row = _make_row(result=_json_blob(IIStatus(code=0xFF01, message='boom')), status='SUCCESS')
+
+        with _patch_lookup(row):
+            details = dim_tasks_get('abc-123')
+
+        self.assertEqual('Failure', details['Success'])
+
+    def test_iistatus_row_is_listed_as_success(self):
+        row = _make_row(result=_json_blob(IIStatus(code=0x1, message='ok')), status='SUCCESS')
+
+        self.assertEqual('success', _project_row(row)['state'])
+
+    def test_internal_task_dict_is_rendered_readably(self):
+        row = _make_row(name='iris.mail.poll_inbound_mail', result=_json_blob({'skipped': False, 'processed': 3}))
+
+        with _patch_lookup(row):
+            details = dim_tasks_get('abc-123')
+
+        self.assertEqual('Success', details['Success'])
+        self.assertEqual(['Returned: {skipped: False, processed: 3}'], details['Logs'])
+
+    def test_internal_task_that_raised_reports_failure(self):
+        exception = {'exc_type': 'ValueError', 'exc_message': ['x'], 'exc_module': 'builtins'}
+        row = _make_row(name='iris.webhooks.deliver', status='FAILURE', result=_json_blob(exception))
+
+        with _patch_lookup(row):
+            self.assertEqual('Failure', dim_tasks_get('abc-123')['Success'])
+
+    def test_unknown_type_marker_does_not_break_the_page(self):
+        row = _make_row(name='app.iris_engine.module_handler.task_hook_wrapper',
+                        result=b'{"__type__": "os.system", "__value__": "id"}')
+
+        with _patch_lookup(row):
+            details = dim_tasks_get('abc-123')
+
+        self.assertEqual('Failure', details['Success'])
+        self.assertEqual('SUCCESS', _project_row(row)['state'])

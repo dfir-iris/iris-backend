@@ -251,7 +251,14 @@ class CeleryConfig:
     result_backend = "db+" + SQLALCHEMY_BASE_URI + "iris_tasks"  # use database as storage
     broker_url = CELERY_BROKER_
     result_extended = True
+    # Applies to the database backend's `result` column too since Celery 5.7 (it
+    # used to be pickled whatever this said). IIStatus results get through via
+    # the json codec registered in app/iris_engine/tasker/celery.py.
     result_serializer = "json"
+    # post_init creates the iris_tasks tables. Celery 5.5+ otherwise connects at
+    # backend setup to create them, so a worker started while Postgres is
+    # unreachable dies at boot instead of retrying on first use.
+    database_create_tables_at_setup = False
     worker_pool_restarts = True
     broker_connection_retry_on_startup = True
     include = [

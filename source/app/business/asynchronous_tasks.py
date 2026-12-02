@@ -22,7 +22,10 @@ import pickle
 
 from app.datamgmt.asynchronous_tasks import search_asynchronous_tasks_paginated
 from app.datamgmt.asynchronous_tasks import get_asynchronous_task_by_id
+from app.iris_engine.tasker.celery import celery_result_loads
 from iris_interface.IrisInterfaceStatus import IIStatus
+
+_PICKLE_MARKER = b'\x80'
 
 
 class _RefusedClass:
@@ -48,11 +51,12 @@ class _RefusedClass:
 class _RestrictedUnpickler(pickle.Unpickler):
     """``pickle.Unpickler`` that can only ever build an ``IIStatus``.
 
-    ``celery_taskmeta.result`` holds pickled bytes, so a plain
-    ``pickle.loads`` hands arbitrary code execution to anything able to
-    write that column (a worker, or direct database access). Constraining
-    ``find_class`` keeps the worst case at "the row renders as a failure"
-    instead of "the web process runs the blob".
+    Rows written before Celery 5.7 hold pickled bytes in
+    ``celery_taskmeta.result``, so a plain ``pickle.loads`` hands
+    arbitrary code execution to anything able to write that column (a
+    worker, or direct database access). Constraining ``find_class`` keeps
+    the worst case at "the row renders as a failure" instead of "the web
+    process runs the blob".
     """
 
     def __init__(self, *args, **kwargs):
@@ -69,10 +73,16 @@ class _RestrictedUnpickler(pickle.Unpickler):
 def _read_task_result(blob):
     """Deserialize a ``celery_taskmeta.result`` blob without trusting it.
 
+    Celery 5.7+ writes json (``result_serializer``); older rows are
+    pickles, which always start with the protocol 2+ marker that json
+    never does — the same test Celery uses to tell them apart.
+
     Returns ``(result, refused_class_names)``. The second element lets
     the caller tell "this blob referenced classes we would not build"
     from "this blob was an ``IIStatus`` all along".
     """
+    if blob[:1] != _PICKLE_MARKER:
+        return celery_result_loads(blob), frozenset()
     unpickler = _RestrictedUnpickler(io.BytesIO(blob))
     return unpickler.load(), unpickler.refused_class_names
 
@@ -170,11 +180,11 @@ def dim_tasks_get(task_identifier):
     """Detail view for a single Dim task.
 
     Reads the ``celery_taskmeta`` row directly instead of going through
-    ``celery.AsyncResult``. Celery maps ``result`` as a ``PickleType``,
-    so merely touching ``AsyncResult.info`` unpickles the column with no
-    restriction whatsoever — arbitrary code execution for anyone able to
-    write that row. Fetching the row ourselves puts the blob through
-    ``_read_task_result`` instead.
+    ``celery.AsyncResult``. Celery falls back to a plain ``pickle.loads``
+    for any row holding a pickle, so merely touching ``AsyncResult.info``
+    unpickles the column with no restriction whatsoever — arbitrary code
+    execution for anyone able to write that row. Fetching the row
+    ourselves puts the blob through ``_read_task_result`` instead.
     """
     row = get_asynchronous_task_by_id(task_identifier) or _MissingTask()
 
