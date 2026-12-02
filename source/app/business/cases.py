@@ -351,6 +351,71 @@ def cases_delete(case_identifier):
         raise BusinessProcessingError('Cannot delete the case. Please check server logs for additional informations')
 
 
+def _cases_close_alerts(case: Cases) -> list[int]:
+    """Close the alerts of a case being closed. Returns their ids.
+
+    Every alert ends up Closed. An alert without a resolution gets the
+    one the case outcome maps to; a resolution already set on the alert,
+    usually by an analyst, is kept. `resolved_at`, `date_update` and a
+    history entry go with the change, as on an alert update.
+
+    Everything is committed before the first hook fires: the hooks feed
+    webhooks and AI workflows, which serialise the alert there and then
+    and may read it back from the worker straight away. Firing them
+    halfway through left the status event without the resolution, the
+    resolution event with a stale `resolution_status`, and a workflow
+    started by either reading the alert before its resolution was
+    stored.
+    """
+    alerts = list(case.alerts)
+    if not alerts:
+        return []
+
+    closed_status_id = get_alert_status_by_name('Closed').status_id
+    resolution_status_id = map_alert_resolution_to_case_status(case.status_id)
+    now = datetime.datetime.utcnow()
+
+    changed_alerts = []
+    for alert in alerts:
+        status_changed = alert.alert_status_id != closed_status_id
+        resolution_changed = alert.alert_resolution_status_id is None and resolution_status_id is not None
+        if not status_changed and not resolution_changed:
+            continue
+
+        alert.alert_status_id = closed_status_id
+        if resolution_changed:
+            alert.alert_resolution_status_id = resolution_status_id
+            if alert.resolved_at is None:
+                alert.resolved_at = now
+
+        if status_changed and resolution_changed:
+            history_entry = f'Alert closed with case #{case.case_id}, resolution set from the case outcome'
+        elif status_changed:
+            history_entry = f'Alert closed with case #{case.case_id}'
+        else:
+            history_entry = f'Alert resolution set from the outcome of case #{case.case_id}'
+        # Also bumps date_update
+        add_obj_history_entry(alert, history_entry)
+        changed_alerts.append((alert, status_changed, resolution_changed))
+
+    db.session.commit()
+
+    for alert, status_changed, resolution_changed in changed_alerts:
+        alert = call_modules_hook('on_postload_alert_update', alert, caseid=case.case_id)
+        if resolution_changed:
+            alert = call_modules_hook('on_postload_alert_resolution_update', alert, caseid=case.case_id)
+        if status_changed:
+            alert = call_modules_hook('on_postload_alert_status_update', alert, caseid=case.case_id)
+
+        track_activity(f'closing alert ID {alert.alert_id} due to case #{case.case_id} being closed',
+                       caseid=case.case_id, ctx_less=False)
+
+    # Modules may rewrite an alert from their hook
+    db.session.commit()
+
+    return [alert.alert_id for alert in alerts]
+
+
 def cases_update(case: Cases, updated_case, protagonists, tags,
                  previous_case_state: int | None = None,
                  previous_reviewer_id: int | None = None,
@@ -388,27 +453,8 @@ def cases_update(case: Cases, updated_case, protagonists, tags,
                 if not res:
                     raise BusinessProcessingError('Tried to close an non-existing case')
 
-                # Close the related alerts
-                if updated_case.alerts:
-                    close_status = get_alert_status_by_name('Closed')
-                    case_status_id_mapped = map_alert_resolution_to_case_status(updated_case.status_id)
-                    closed_alert_ids = [alert.alert_id for alert in updated_case.alerts]
-
-                    for alert in updated_case.alerts:
-                        if alert.alert_status_id != close_status.status_id:
-                            alert.alert_status_id = close_status.status_id
-                            alert = call_modules_hook('on_postload_alert_update', alert, caseid=case.case_id)
-
-                        if alert.alert_resolution_status_id != case_status_id_mapped:
-                            alert.alert_resolution_status_id = case_status_id_mapped
-                            alert = call_modules_hook('on_postload_alert_resolution_update', alert,
-                                                      caseid=case.case_id)
-
-                            track_activity(
-                                f'closing alert ID {alert.alert_id} due to case #{case.case_id} being closed',
-                                caseid=case.case_id, ctx_less=False)
-
-                            db.session.add(alert)
+                add_obj_history_entry(case, 'case closed')
+                closed_alert_ids = _cases_close_alerts(updated_case)
 
             elif previous_case_state == closed_state_id and updated_case.state_id != closed_state_id:
                 track_activity('case re-opened', caseid=case.case_id)
@@ -426,10 +472,12 @@ def cases_update(case: Cases, updated_case, protagonists, tags,
         register_case_protagonists(updated_case.case_id, protagonists)
         save_case_tags(tags, case)
 
+        # Committed before the hook so that its event carries the history
+        add_obj_history_entry(case, 'case info updated', commit=True)
+
         updated_case = call_modules_hook('on_postload_case_update', data=updated_case, caseid=case.case_id)
         notifications_case_updated(updated_case, previous_case_state, previous_owner_id, case_previous_reviewer_id)
 
-        add_obj_history_entry(case, 'case info updated')
         track_activity(f'case updated "{updated_case.name}"', caseid=case.case_id)
         alert_clusters_close_resolved(closed_alert_ids)
 
@@ -447,12 +495,11 @@ def cases_update(case: Cases, updated_case, protagonists, tags,
 def cases_close(case_identifier) -> Cases:
     """Close a case and cascade the state change to its alerts.
 
-    Mirrors the legacy ``POST /manage/cases/close/<id>`` handler so the
-    v2 endpoint behaves identically: it flips the case state to
-    "Closed", closes every linked alert that isn't already closed, maps
-    the case resolution onto the alert resolution, fires the
-    ``on_postload_case_update`` module hook, and records a history /
-    activity entry.
+    Behind both ``POST /api/v2/cases/<id>/close`` and the legacy
+    ``POST /manage/cases/close/<id>``: it flips the case state to
+    "Closed", closes every linked alert (see `_cases_close_alerts`),
+    records a history entry, fires the ``on_postload_case_update``
+    module hook, and records an activity entry.
     """
     case = get_case(case_identifier)
     if not case:
@@ -463,31 +510,16 @@ def cases_close(case_identifier) -> Cases:
     if not res:
         raise ObjectNotFoundError()
 
-    if case.alerts:
-        close_status = get_alert_status_by_name('Closed')
-        case_status_id_mapped = map_alert_resolution_to_case_status(case.status_id)
+    closed_alert_ids = _cases_close_alerts(res)
 
-        for alert in case.alerts:
-            if alert.alert_status_id != close_status.status_id:
-                alert.alert_status_id = close_status.status_id
-                alert = call_modules_hook('on_postload_alert_update', alert, caseid=case_identifier)
-
-            if alert.alert_resolution_status_id != case_status_id_mapped:
-                alert.alert_resolution_status_id = case_status_id_mapped
-                alert = call_modules_hook('on_postload_alert_resolution_update', alert,
-                                          caseid=case_identifier)
-
-                track_activity(f'closing alert ID {alert.alert_id} due to case #{case_identifier} being closed',
-                               caseid=case_identifier, ctx_less=False)
-
-                db.session.add(alert)
+    # Committed before the hook so that its event carries the history
+    add_obj_history_entry(res, 'case closed', commit=True)
 
     res = call_modules_hook('on_postload_case_update', res, caseid=case_identifier)
     notifications_case_updated(res, previous_state_id, res.owner_id, res.reviewer_id)
 
-    add_obj_history_entry(res, 'case closed')
     track_activity(f'closed case ID {case_identifier}', caseid=case_identifier, ctx_less=False)
-    alert_clusters_close_resolved([alert.alert_id for alert in case.alerts])
+    alert_clusters_close_resolved(closed_alert_ids)
     return res
 
 

@@ -16,12 +16,20 @@
 #  along with this program; if not, write to the Free Software Foundation,
 #  Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
+import time
 from unittest import TestCase
 from iris import Iris
 from iris import IRIS_CASE_ACCESS_LEVEL_FULL_ACCESS
 from iris import IRIS_CASE_ACCESS_LEVEL_READ_ONLY
 from iris import IRIS_INITIAL_CUSTOMER_IDENTIFIER
 from iris import IRIS_PERMISSION_CASE_ACCESS_MANAGE
+
+_ALERT_STATUS_ASSIGNED = 3
+_ALERT_STATUS_CLOSED = 6
+_ALERT_RESOLUTION_FALSE_POSITIVE = 1
+_ALERT_RESOLUTION_TRUE_POSITIVE_WITH_IMPACT = 2
+_CASE_OUTCOME_TRUE_POSITIVE_WITH_IMPACT = 2
+_WEBHOOKS = '/api/v2/manage/webhooks'
 
 
 def _get_case_with_identifier(response, identifier):
@@ -261,6 +269,115 @@ class TestsRestCases(TestCase):
         identifier = self._subject.create_dummy_case()
         response = self._subject.create(f'/manage/cases/close/{identifier}', {}).json()
         self.assertIsNotNone(response['data']['close_date'])
+
+    def _create_case_with_alerts(self):
+        """A case escalated from an alert, with a second alert merged in, and a true positive outcome."""
+        alert_identifiers = []
+        for title in ('escalated', 'merged'):
+            body = {'alert_title': title, 'alert_severity_id': 4, 'alert_status_id': _ALERT_STATUS_ASSIGNED,
+                    'alert_customer_id': IRIS_INITIAL_CUSTOMER_IDENTIFIER}
+            alert_identifiers.append(self._subject.create('/api/v2/alerts', body).json()['alert_id'])
+        case_identifier = self._subject.create(f'/api/v2/alerts/escalate/{alert_identifiers[0]}',
+                                               {'case_title': 'escalated'}).json()['case_id']
+        self._subject.create(f'/api/v2/alerts/merge/{alert_identifiers[1]}', {'target_case_id': case_identifier})
+        self._subject.update(f'/api/v2/cases/{case_identifier}', {'status_id': _CASE_OUTCOME_TRUE_POSITIVE_WITH_IMPACT})
+        return case_identifier, alert_identifiers
+
+    def _get_closed_state_identifier(self):
+        states = self._subject.get('/api/v2/manage/case-objects/case-states').json()['data']
+        return next(state['state_id'] for state in states if state['state_name'] == 'Closed')
+
+    def _close_case_with_state(self, case_identifier):
+        self._subject.update(f'/api/v2/cases/{case_identifier}', {'state_id': self._get_closed_state_identifier()})
+
+    def _get_history_actions(self, url):
+        history = self._subject.get(url).json()['modification_history']
+        return [history[timestamp]['action'] for timestamp in sorted(history, key=float)]
+
+    def test_close_case_should_close_its_alerts_with_the_resolution_of_the_case_outcome(self):
+        case_identifier, alert_identifiers = self._create_case_with_alerts()
+        self._subject.create(f'/api/v2/cases/{case_identifier}/close', {})
+        for alert_identifier in alert_identifiers:
+            alert = self._subject.get(f'/api/v2/alerts/{alert_identifier}').json()
+            self.assertEqual(_ALERT_STATUS_CLOSED, alert['alert_status_id'])
+            self.assertEqual(_ALERT_RESOLUTION_TRUE_POSITIVE_WITH_IMPACT, alert['alert_resolution_status_id'])
+            self.assertIsNotNone(alert['resolved_at'])
+
+    def test_close_case_should_keep_the_resolution_set_on_an_alert(self):
+        case_identifier, alert_identifiers = self._create_case_with_alerts()
+        self._subject.update(f'/api/v2/alerts/{alert_identifiers[1]}',
+                             {'alert_resolution_status_id': _ALERT_RESOLUTION_FALSE_POSITIVE})
+        self._subject.create(f'/api/v2/cases/{case_identifier}/close', {})
+        alert = self._subject.get(f'/api/v2/alerts/{alert_identifiers[1]}').json()
+        self.assertEqual(_ALERT_STATUS_CLOSED, alert['alert_status_id'])
+        self.assertEqual(_ALERT_RESOLUTION_FALSE_POSITIVE, alert['alert_resolution_status_id'])
+
+    def test_close_case_should_add_a_history_entry_to_its_alerts(self):
+        case_identifier, alert_identifiers = self._create_case_with_alerts()
+        self._subject.create(f'/api/v2/cases/{case_identifier}/close', {})
+        response = self._subject.get(f'/api/v2/alerts/{alert_identifiers[0]}').json()
+        modification = self._subject.get_most_recent_object_history_entry(response)
+        self.assertEqual(f'Alert closed with case #{case_identifier}, resolution set from the case outcome',
+                         modification['action'])
+
+    def test_close_case_should_add_a_history_entry(self):
+        case_identifier = self._subject.create_dummy_case()
+        self._subject.create(f'/api/v2/cases/{case_identifier}/close', {})
+        self.assertIn('case closed', self._get_history_actions(f'/api/v2/cases/{case_identifier}'))
+
+    def test_legacy_close_case_should_keep_the_resolution_set_on_an_alert(self):
+        case_identifier, alert_identifiers = self._create_case_with_alerts()
+        self._subject.update(f'/api/v2/alerts/{alert_identifiers[1]}',
+                             {'alert_resolution_status_id': _ALERT_RESOLUTION_FALSE_POSITIVE})
+        self._subject.create(f'/manage/cases/close/{case_identifier}', {})
+        resolutions = [self._subject.get(f'/api/v2/alerts/{identifier}').json()['alert_resolution_status_id']
+                       for identifier in alert_identifiers]
+        self.assertEqual([_ALERT_RESOLUTION_TRUE_POSITIVE_WITH_IMPACT, _ALERT_RESOLUTION_FALSE_POSITIVE], resolutions)
+
+    def test_update_case_state_to_closed_should_close_its_alerts_with_the_resolution_of_the_case_outcome(self):
+        case_identifier, alert_identifiers = self._create_case_with_alerts()
+        self._close_case_with_state(case_identifier)
+        alert = self._subject.get(f'/api/v2/alerts/{alert_identifiers[0]}').json()
+        self.assertEqual(_ALERT_STATUS_CLOSED, alert['alert_status_id'])
+        self.assertEqual(_ALERT_RESOLUTION_TRUE_POSITIVE_WITH_IMPACT, alert['alert_resolution_status_id'])
+
+    def test_update_case_state_to_closed_should_add_a_history_entry(self):
+        case_identifier = self._subject.create_dummy_case()
+        self._close_case_with_state(case_identifier)
+        self.assertIn('case closed', self._get_history_actions(f'/api/v2/cases/{case_identifier}'))
+
+    def _get_event_data(self, webhook_identifier, expected_count):
+        deliveries = []
+        for _ in range(40):
+            deliveries = self._subject.get(f'{_WEBHOOKS}/{webhook_identifier}/deliveries').json()['data']
+            if len(deliveries) >= expected_count:
+                break
+            time.sleep(0.5)
+        events = []
+        for delivery in sorted(deliveries, key=lambda d: d['id']):
+            payload = self._subject.get(f'{_WEBHOOKS}/deliveries/{delivery["id"]}').json()['payload']
+            events.append((delivery['event'], payload['data']))
+        return events
+
+    def test_close_case_should_send_the_alert_and_case_events_once_the_change_is_stored(self):
+        case_identifier, alert_identifiers = self._create_case_with_alerts()
+        webhook = self._subject.create(_WEBHOOKS, {
+            'name': 'Receiver', 'enabled': True, 'url': 'https://hooks.example.org/in', 'verify_tls': False,
+            'events': ['on_postload_alert_update', 'on_postload_alert_resolution_update', 'on_postload_case_update'],
+        }).json()
+        self._subject.create(f'/api/v2/cases/{case_identifier}/close', {})
+        # One update and one resolution event per alert, then the case update
+        events = self._get_event_data(webhook['id'], 5)
+        alert_events = [(event, data['alert_id'], data['alert_resolution_status_id'],
+                         data['resolution_status']['resolution_status_id'])
+                        for event, data in events if event != 'on_postload_case_update']
+        resolution = _ALERT_RESOLUTION_TRUE_POSITIVE_WITH_IMPACT
+        self.assertEqual(sorted((event, identifier, resolution, resolution) for identifier in alert_identifiers
+                                for event in ('on_postload_alert_update', 'on_postload_alert_resolution_update')),
+                         sorted(alert_events))
+        case_events = [data for event, data in events if event == 'on_postload_case_update']
+        self.assertEqual(1, len(case_events))
+        self.assertIn('case closed', [entry['action'] for entry in case_events[0]['modification_history'].values()])
 
     def test_create_case_with_integer_template_id_should_not_crash(self):
         # Regression: cases_create called len() on case_template_id, which crashes
