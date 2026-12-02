@@ -6,7 +6,7 @@
 
 services:
   rabbitmq:
-    image: rabbitmq:3-management-alpine
+    image: rabbitmq:4.4-management-alpine
     container_name: ${IRIS_CONTAINER_PREFIX:-iris}_rabbitmq
     user: rabbitmq
     networks:

@@ -56,7 +56,7 @@ services:
 
   # RabbitMQ
   rabbitmq:
-    image: rabbitmq:3-management-alpine
+    image: rabbitmq:4.4-management-alpine
     restart: unless-stopped
     networks:
       - devcontainer
