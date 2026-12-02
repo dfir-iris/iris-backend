@@ -184,6 +184,12 @@ def _check_node(node, errors, callees, slices):
         errors.append({'line': line, 'message': 'A slice is only allowed alone in brackets: x[1:2]'})
     elif isinstance(node, ast.Name) and node.id.startswith('_'):
         errors.append({'line': line, 'message': f'Names starting with "_" are not allowed ({node.id})'})
+    # The two below are refused by the interpreter too: checked here so that
+    # validation and test runs report them, not only a real run
+    elif isinstance(node, ast.Constant) and not isinstance(node.value, _PLAIN):
+        errors.append({'line': line, 'message': f'{type(node.value).__name__} literals are not allowed'})
+    elif isinstance(node, ast.Dict) and any(key is None for key in node.keys):
+        errors.append({'line': line, 'message': '** in a dict literal is not allowed'})
     elif isinstance(node, ast.Attribute) and id(node) not in callees:
         errors.append({'line': line, 'message': f'Attribute access is not allowed (.{node.attr}); only method '
                                                 'calls such as text.lower() are'})
