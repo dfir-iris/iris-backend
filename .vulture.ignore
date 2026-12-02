@@ -160,6 +160,8 @@ broker_url  # unused variable (/home/ubuntu/code/dfir-iris/iris-web/source/app/c
 result_extended  # unused variable (/home/ubuntu/code/dfir-iris/iris-web/source/app/configuration.py:225)
 result_serializer  # unused variable (/home/ubuntu/code/dfir-iris/iris-web/source/app/configuration.py:226)
 database_create_tables_at_setup  # unused variable (source/app/configuration.py:261)
+control_queue_exclusive  # unused variable (source/app/configuration.py:266)
+event_queue_exclusive  # unused variable (source/app/configuration.py:267)
 worker_pool_restarts  # unused variable (/home/ubuntu/code/dfir-iris/iris-web/source/app/configuration.py:227)
 broker_connection_retry_on_startup  # unused variable (/home/ubuntu/code/dfir-iris/iris-web/source/app/configuration.py:228)
 include  # unused variable (/home/ubuntu/code/dfir-iris/iris-web/source/app/configuration.py:231)

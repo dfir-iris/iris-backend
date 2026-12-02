@@ -259,6 +259,12 @@ class CeleryConfig:
     # backend setup to create them, so a worker started while Postgres is
     # unreachable dies at boot instead of retrying on first use.
     database_create_tables_at_setup = False
+    # RabbitMQ 4.3+ rejects non-durable queues that are not exclusive, which is
+    # what the remote control and event queues were before Celery 5.7 made
+    # these the defaults: the worker could not consume. Kept explicit so a
+    # Celery downgrade cannot silently undo it.
+    control_queue_exclusive = True
+    event_queue_exclusive = True
     worker_pool_restarts = True
     broker_connection_retry_on_startup = True
     include = [

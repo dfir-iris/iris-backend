@@ -59,6 +59,20 @@ class TestAppSocketIO(TestCase):
         self.assertIsInstance(socket_io.server.manager, SocketIOKombuManager)
 
 
+class TestSocketIOKombuManagerListenQueue(TestCase):
+
+    def test_listen_queue_is_exclusive(self):
+        # RabbitMQ 4.3+ rejects a queue that is neither durable nor exclusive.
+        queue = SocketIOKombuManager('amqp://rabbitmq', channel=CHANNEL)._queue()
+        self.assertTrue(queue.exclusive)
+        self.assertFalse(queue.durable)
+
+    def test_listen_queue_is_bound_to_the_channel_exchange(self):
+        queue = SocketIOKombuManager('amqp://rabbitmq', channel=CHANNEL)._queue()
+        self.assertEqual(CHANNEL, queue.exchange.name)
+        self.assertEqual('fanout', queue.exchange.type)
+
+
 class TestSocketIOKombuManagerPublish(TestCase):
 
     def _manager(self):

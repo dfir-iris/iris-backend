@@ -27,8 +27,13 @@ With the queue, every emit is published on a RabbitMQ fanout exchange
 and each worker relays it to its own clients.
 
 python-socketio's `KombuManager` does the work. `SocketIOKombuManager`
-hardens three things it leaves to the caller:
+hardens four things it leaves to the caller:
 
+  * each process listens on its own queue, declared non-durable and
+    non-exclusive. RabbitMQ 4.3+ rejects that combination, so the
+    listener never got a queue and no emit crossed workers. Exclusive
+    suits it anyway: one connection declares and consumes it, and a
+    reconnect declares a new one.
   * it publishes on one connection opened in `__init__`. Under
     `gunicorn --preload` and Celery's prefork pool that object is
     created in the parent and inherited by every child, so a child that
@@ -56,6 +61,8 @@ _PUBLISH_MAX_RETRIES = 1
 
 _CONNECT_TIMEOUT_SECONDS = 2
 
+_QUEUE_OPTIONS = {'exclusive': True}
+
 CHANNEL = 'iris-socketio'
 
 
@@ -72,7 +79,7 @@ def socket_io_queue_url(value):
 class SocketIOKombuManager(KombuManager):
 
     def __init__(self, url, **kwargs):
-        super().__init__(url, **kwargs)
+        super().__init__(url, queue_options=_QUEUE_OPTIONS, **kwargs)
         self._publisher_pid = os.getpid()
         self._publish_lock = threading.Lock()
 
