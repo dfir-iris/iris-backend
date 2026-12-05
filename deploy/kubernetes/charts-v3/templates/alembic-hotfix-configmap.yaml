@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: iris-alembic-hotfix
+data:
+  d1a6b3c7e908_add_alert_resolved_at_and_date_update.py: |
+{{ .Files.Get "files/alembic/d1a6b3c7e908_add_alert_resolved_at_and_date_update.py" | indent 4 }}

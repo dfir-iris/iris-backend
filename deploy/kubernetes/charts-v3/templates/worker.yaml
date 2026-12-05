@@ -1,0 +1,63 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: iris-worker
+spec:
+  replicas: {{ .Values.replicas.worker }}
+  selector:
+    matchLabels:
+      app: iris-worker
+  template:
+    metadata:
+      labels:
+        app: iris-worker
+    spec:
+      initContainers:
+        - name: prepare-shared-directories
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - 'mkdir -p /shared/downloads /shared/user_templates /shared/server_data && chown -R 1000:1000 /shared && chmod -R ug+rwX /shared'
+          volumeMounts:
+            - name: shared
+              mountPath: /shared
+      containers:
+        - name: worker
+          image: {{ printf "%s:%s" .Values.images.backend (printf "v%s" .Chart.AppVersion) | quote }}
+          command:
+            - ./wait-for-iriswebapp.sh
+            - app:8000
+            - ./iris-entrypoint.sh
+            - iris-worker
+          envFrom:
+            - configMapRef:
+                name: iris-env
+            - secretRef:
+                name: {{ .Values.secretName | quote }}
+          env:
+            - name: IRIS_WORKER
+              value: "1"
+          volumeMounts:
+            - name: worker-config-hotfix
+              mountPath: /iriswebapp/app/configuration.py
+              subPath: configuration.py
+              readOnly: true
+            - {name: shared, mountPath: /home/iris/downloads, subPath: downloads}
+            - {name: shared, mountPath: /home/iris/user_templates, subPath: user_templates}
+            - {name: shared, mountPath: /home/iris/server_data, subPath: server_data}
+{{ if .Values.certificates.extraCASecretName }}
+            - {name: extra-ca, mountPath: /etc/iris-ca, readOnly: true}
+{{ end }}
+      volumes:
+        - name: worker-config-hotfix
+          configMap:
+            name: iris-worker-config-hotfix
+        - name: shared
+          persistentVolumeClaim:
+            claimName: iris-shared
+{{ if .Values.certificates.extraCASecretName }}
+        - name: extra-ca
+          secret:
+            secretName: {{ .Values.certificates.extraCASecretName }}
+{{ end }}

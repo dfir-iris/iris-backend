@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: iris-worker-config-hotfix
+data:
+  configuration.py: |
+{{ .Files.Get "files/worker/configuration.py" | indent 4 }}

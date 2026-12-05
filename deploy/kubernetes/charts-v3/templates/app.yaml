@@ -1,0 +1,87 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: app
+spec:
+  selector:
+    app: iris-app
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: iris-app
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate  # v3 beta initialisation/migrations must not run concurrently
+  selector:
+    matchLabels:
+      app: iris-app
+  template:
+    metadata:
+      labels:
+        app: iris-app
+    spec:
+      initContainers:
+        - name: wait-db-rabbitmq
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - 'until nc -z db 5432 && nc -z rabbitmq 5672; do sleep 3; done'
+        - name: prepare-shared-directories
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - 'mkdir -p /shared/downloads /shared/user_templates /shared/server_data && chown -R 1000:1000 /shared && chmod -R ug+rwX /shared'
+          volumeMounts:
+            - name: shared
+              mountPath: /shared
+      containers:
+        - name: app
+          image: {{ printf "%s:%s" .Values.images.backend (printf "v%s" .Chart.AppVersion) | quote }}
+          imagePullPolicy: IfNotPresent
+          command: ["./iris-entrypoint.sh", "iriswebapp"]
+          envFrom:
+            - configMapRef:
+                name: iris-env
+            - secretRef:
+                name: {{ .Values.secretName | quote }}
+          ports:
+            - containerPort: 8000
+              name: http
+          startupProbe:
+            httpGet: {path: /, port: 8000}
+            periodSeconds: 10
+            failureThreshold: 2160
+          readinessProbe:
+            httpGet: {path: /, port: 8000}
+            periodSeconds: 10
+          volumeMounts:
+            - {name: shared, mountPath: /home/iris/downloads, subPath: downloads}
+            - {name: shared, mountPath: /home/iris/user_templates, subPath: user_templates}
+            - {name: shared, mountPath: /home/iris/server_data, subPath: server_data}
+            - name: alembic-hotfix
+              mountPath: /iriswebapp/app/alembic/versions/d1a6b3c7e908_add_alert_resolved_at_and_date_update.py
+              subPath: d1a6b3c7e908_add_alert_resolved_at_and_date_update.py
+              readOnly: true
+{{ if .Values.certificates.extraCASecretName }}
+            - {name: extra-ca, mountPath: /etc/iris-ca, readOnly: true}
+{{ end }}
+      volumes:
+        - name: alembic-hotfix
+          configMap:
+            name: iris-alembic-hotfix
+        - name: shared
+          persistentVolumeClaim:
+            claimName: iris-shared
+{{ if .Values.certificates.extraCASecretName }}
+        - name: extra-ca
+          secret:
+            secretName: {{ .Values.certificates.extraCASecretName }}
+{{ end }}
