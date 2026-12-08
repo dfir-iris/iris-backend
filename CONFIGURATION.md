@@ -24,6 +24,7 @@ A few configs are environment variables only:
 
 - `IRIS_WORKER` - Specifies if the process is the worker
 - `DOCKERIZED` - Is set when running in docker, also loads the other config.ini
+- `GUNICORN_TIMEOUT` - Seconds a backend worker may spend on one request before gunicorn kills and restarts it. Defaults to `300`. Raise it for requests that legitimately run longer, such as large report generations. Browser traffic also goes through the nginx container, whose `proxy_read_timeout` (90 seconds in the shipped configuration) applies too.
 
 ## Configuration options
 
