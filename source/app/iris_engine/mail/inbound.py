@@ -23,11 +23,13 @@ doesn't halt the poll.
 from __future__ import annotations
 
 import logging
+from contextlib import contextmanager
 from datetime import datetime
 from typing import List
 from typing import Optional
 from typing import Tuple
 
+from flask import g
 from sqlalchemy.exc import IntegrityError
 
 from app import app as flask_app
@@ -164,6 +166,45 @@ def _default_status_id() -> Optional[int]:
     return row.status_id if row else None
 
 
+def _mail_actor(rule):
+    """User the alert or case is created as: the rule's assignee, else
+    user id 1 (the initial administrator seed)."""
+    from app.models.authorization import User
+
+    user_id = (rule.assignee_user_id if rule and rule.assignee_user_id
+               else 1)
+    actor = User.query.filter(User.id == user_id).first()
+    if actor is None:
+        raise RuntimeError(f'No user #{user_id} to create the object as')
+    return actor
+
+
+@contextmanager
+def _acting_as(user):
+    """Bind `user` as `iris_current_user` for the block.
+
+    The poller runs in a Celery task, outside any request, where the
+    current user the business layer records in the object history (and
+    `Cases()` reads its author from) is unset — or, under "Poll now",
+    anonymous (#1149).
+    """
+    with flask_app.test_request_context('/'):
+        # A request context reuses the current app context, and its `g`
+        previous = g.pop('auth_user', None)
+        g.auth_user = {
+            'user_id': user.id,
+            'user_login': user.user,
+            'user_name': user.name,
+            'user_email': user.email,
+        }
+        try:
+            yield user
+        finally:
+            g.pop('auth_user', None)
+            if previous is not None:
+                g.auth_user = previous
+
+
 def _create_alert_from_mail(mail: ParsedMail, rule) -> Optional[int]:
     """Build an Alert from the parsed mail + rule. Returns alert_id.
 
@@ -206,8 +247,9 @@ def _create_alert_from_mail(mail: ParsedMail, rule) -> Optional[int]:
         alert_customer_id=customer_id,
         alert_owner_id=(rule.assignee_user_id if rule else None),
     )
-    alerts_create(alert, iocs=[], assets=[])
-    return alert.alert_id
+    with _acting_as(_mail_actor(rule)):
+        alerts_create(alert, iocs=[], assets=[])
+        return alert.alert_id
 
 
 def _create_case_from_mail(mail: ParsedMail, rule) -> Optional[int]:
@@ -220,29 +262,21 @@ def _create_case_from_mail(mail: ParsedMail, rule) -> Optional[int]:
     if not customer_id:
         raise RuntimeError('No customer available to attach the case to')
 
-    # `cases_create` expects an owner — use the rule's assignee, or
-    # fall back to user id 1 (the initial administrator seed).
-    owner_id = (rule.assignee_user_id if rule and rule.assignee_user_id
-                else 1)
-
-    case = Cases(
-        name=(mail.subject or '(no subject)')[:150],
-        description=mail.body_text or '',
-        soc_id='',
-        user=None,
-        client_name=str(customer_id),
-        classification_id=None,
-        customer_id=customer_id,
-    )
-    case.owner_id = owner_id
-    case.user_id = owner_id
+    # `cases_create` makes the actor the case owner.
+    actor = _mail_actor(rule)
     template_id = (rule.case_template_id if rule else None)
 
-    from app.models.authorization import User
-    actor = User.query.filter(User.id == owner_id).first()
-
-    cases_create(actor, case, template_id)
-    return case.case_id
+    with _acting_as(actor):
+        case = Cases(
+            name=(mail.subject or '(no subject)')[:150],
+            description=mail.body_text or '',
+            soc_id='',
+            client_id=customer_id,
+            user=actor,
+            classification_id=None,
+        )
+        cases_create(actor, case, template_id)
+        return case.case_id
 
 
 # ---------------------------------------------------------------------

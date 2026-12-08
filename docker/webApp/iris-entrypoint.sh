@@ -181,7 +181,7 @@ else
     # fork, so no fd inheritance is possible. Importing the app is now
     # side-effect-free with respect to the database, so N independent
     # imports cost nothing beyond the imports themselves.
-    gunicorn wsgi:app --config scripts/gunicorn-cfg.py --bind 0.0.0.0:8000 --timeout 300 --worker-class geventwebsocket.gunicorn.workers.GeventWebSocketWorker --worker-connections 1000 -w 4 --log-level=info &
+    gunicorn wsgi:app --config scripts/gunicorn-cfg.py --bind 0.0.0.0:8000 --timeout "${GUNICORN_TIMEOUT:-300}" --worker-class geventwebsocket.gunicorn.workers.GeventWebSocketWorker --worker-connections 1000 -w 4 --log-level=info &
 fi
 
 while :; do tail -f /dev/null & wait $!; done
