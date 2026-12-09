@@ -182,7 +182,8 @@ def iris_war_room_scope_assets_list(args: dict) -> dict:
     name='iris_war_room_scope_iocs_list',
     description=(
         'List the IOCs of the cases attached to the war room (only the cases you can read), '
-        'one page of distinct indicators at a time, each with the cases it is seen in. '
+        'one page of distinct indicators at a time, each with the cases it is seen in. The IOCs '
+        'the war room holds itself, without any case, come in room_iocs under the same indicators. '
         'Filters: q (substring of the value, description or tags), case_id. sort=spread puts '
         'the indicators seen in the most cases first.'
     ),
@@ -208,6 +209,7 @@ def iris_war_room_scope_iocs_list(args: dict) -> dict:
         page=args.get('page') or 1,
         per_page=args.get('per_page') or _DEFAULT_PER_PAGE,
         sort=args.get('sort'),
+        war_room_id=args['war_room_id'],
     )
 
 

@@ -22,6 +22,8 @@ from unittest import TestCase
 
 from iris import Iris
 from iris import IRIS_CASE_ACCESS_LEVEL_READ_ONLY
+from iris import IRIS_PERMISSION_ASSET_MANAGER_READ
+from iris import IRIS_PERMISSION_ASSET_MANAGER_WRITE
 
 _WAR_ROOMS_READ_WRITE = 0x8000 | 0x10000
 
@@ -518,4 +520,182 @@ class TestsRestWarRoomScope(TestCase):
         self.assertIn('attachment', response.headers['Content-Disposition'])
         self.assertIn('3.3.3.3', response.text)
         response = self._subject.get(f'/api/v2/war-rooms/{room_id}/scope/iocs/export', {'format': 'xml'})
+        self.assertEqual(400, response.status_code)
+
+    # -- IOCs held by the war room itself, without any case ------------------
+
+    def _room_ioc(self, room_id, value, **fields):
+        return self._subject.create(f'/api/v2/war-rooms/{room_id}/scope/room-iocs',
+                                    {'ioc': {'ioc_value': value, 'ioc_type_id': 1, 'ioc_tlp_id': 2, **fields}})
+
+    def test_room_ioc_should_be_listed_without_any_case_nor_staging(self):
+        room_id = self._room()
+        response = self._room_ioc(room_id, 'room-only.example', ioc_tags=['phishing'])
+        self.assertEqual(201, response.status_code)
+        room_ioc = response.json()['room_ioc']
+        self.assertEqual('created', response.json()['status'])
+        self.assertEqual(('room-only.example', 'phishing'), (room_ioc['ioc_value'], room_ioc['ioc_tags']))
+
+        body = self._subject.get(f'/api/v2/war-rooms/{room_id}/scope/iocs', {'page': 1}).json()
+        self.assertEqual([], body['data'])
+        self.assertEqual([room_ioc['room_ioc_id']], [ioc['room_ioc_id'] for ioc in body['room_iocs']])
+        self.assertEqual((1, 1), (body['total'], body['room_total']))
+        body = self._subject.get(f'/api/v2/war-rooms/{room_id}/scope/iocs').json()
+        self.assertEqual(['room-only.example'], [ioc['ioc_value'] for ioc in body['room_iocs']])
+        self.assertEqual([], self._subject.get(f'/api/v2/war-rooms/{room_id}/scope/staging').json())
+
+    def test_room_ioc_should_be_held_once_per_indicator(self):
+        room_id = self._room()
+        room_ioc_id = self._room_ioc(room_id, 'Twice.example').json()['room_ioc']['room_ioc_id']
+        response = self._room_ioc(room_id, ' twice.EXAMPLE ')
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(('exists', room_ioc_id),
+                         (response.json()['status'], response.json()['room_ioc']['room_ioc_id']))
+
+    def test_room_ioc_should_share_the_indicator_of_the_case_iocs(self):
+        room_id = self._room()
+        case_id = self._attach_case(room_id)
+        self._ioc(case_id, 'shared.example')
+        self._room_ioc(room_id, 'Shared.example')
+        body = self._subject.get(f'/api/v2/war-rooms/{room_id}/scope/iocs', {'page': 1}).json()
+        self.assertEqual(1, body['total'])
+        self.assertEqual(body['data'][0]['group_key'], body['room_iocs'][0]['group_key'])
+
+    def test_room_ioc_should_be_edited_then_deleted(self):
+        room_id = self._room()
+        room_ioc_id = self._room_ioc(room_id, 'edit-me.example').json()['room_ioc']['room_ioc_id']
+        path = f'/api/v2/war-rooms/{room_id}/scope/room-iocs/{room_ioc_id}'
+        response = self._subject.patch(path, {'ioc': {'ioc_value': 'edited.example', 'ioc_description': 'C2'}})
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(('edited.example', 'C2', 2),
+                         (response.json()['ioc_value'], response.json()['ioc_description'],
+                          response.json()['ioc_tlp_id']))
+        response = self._subject.patch(path, {'ioc': {'ioc_type_id': 999999}})
+        self.assertEqual(400, response.status_code)
+
+        self.assertEqual(204, self._subject.delete(path).status_code)
+        self.assertEqual(404, self._subject.delete(path).status_code)
+        self.assertEqual(404, self._subject.patch(path, {'ioc': {'ioc_description': 'x'}}).status_code)
+
+    def test_room_ioc_edit_should_refuse_the_value_of_another_room_ioc(self):
+        room_id = self._room()
+        self._room_ioc(room_id, 'first.example')
+        room_ioc_id = self._room_ioc(room_id, 'second.example').json()['room_ioc']['room_ioc_id']
+        response = self._subject.patch(f'/api/v2/war-rooms/{room_id}/scope/room-iocs/{room_ioc_id}',
+                                       {'ioc': {'ioc_value': 'FIRST.example'}})
+        self.assertEqual(400, response.status_code)
+
+    def test_room_ioc_should_not_be_reachable_from_another_room(self):
+        room_id = self._room()
+        other_room_id = self._room('Other Room')
+        room_ioc_id = self._room_ioc(room_id, 'mine.example').json()['room_ioc']['room_ioc_id']
+        path = f'/api/v2/war-rooms/{other_room_id}/scope/room-iocs/{room_ioc_id}'
+        self.assertEqual(404, self._subject.patch(path, {'ioc': {'ioc_description': 'x'}}).status_code)
+        self.assertEqual(404, self._subject.delete(path).status_code)
+        body = self._subject.get(f'/api/v2/war-rooms/{other_room_id}/scope/iocs').json()
+        self.assertEqual([], body['room_iocs'])
+
+    def test_room_ioc_push_should_copy_to_the_case_and_keep_the_room_copy(self):
+        room_id = self._room()
+        room_ioc_id = self._room_ioc(room_id, 'pushed.example').json()['room_ioc']['room_ioc_id']
+        case_id = self._attach_case(room_id)
+        body = {'room_ioc_ids': [room_ioc_id], 'case_ids': [case_id]}
+        response = self._subject.create(f'/api/v2/war-rooms/{room_id}/scope/room-iocs/push', body)
+        self.assertEqual(200, response.status_code)
+        row = response.json()['results'][0]
+        self.assertEqual(('created', room_ioc_id), (row['status'], row['room_ioc_id']))
+        response = self._subject.create(f'/api/v2/war-rooms/{room_id}/scope/room-iocs/push', body)
+        self.assertEqual(('exists', row['new_ioc_id']), (response.json()['results'][0]['status'],
+                                                          response.json()['results'][0]['existing_ioc_id']))
+        body = self._subject.get(f'/api/v2/war-rooms/{room_id}/scope/iocs').json()
+        self.assertEqual(['pushed.example'], [ioc['ioc_value'] for ioc in body['data']])
+        self.assertEqual(['pushed.example'], [ioc['ioc_value'] for ioc in body['room_iocs']])
+
+    def test_room_ioc_should_be_exported(self):
+        room_id = self._room()
+        self._room_ioc(room_id, 'exported.example')
+        response = self._subject.get(f'/api/v2/war-rooms/{room_id}/scope/iocs/export', {'format': 'csv'})
+        self.assertEqual(200, response.status_code)
+        self.assertIn('exported.example', response.text)
+        self.assertIn('war room', response.text)
+
+    def test_room_ioc_should_need_war_room_access(self):
+        room_id = self._room()
+        user = self._subject.create_dummy_user()
+        response = user.create(f'/api/v2/war-rooms/{room_id}/scope/room-iocs',
+                               {'ioc': {'ioc_value': 'x.example', 'ioc_type_id': 1}})
+        self.assertEqual(403, response.status_code)
+
+    # -- registry assets created from the war room for a customer -------------
+
+    def _registry_writer(self, room_id, customers):
+        member = self._subject.create_dummy_user(permissions=_WAR_ROOMS_READ_WRITE
+                                                 | IRIS_PERMISSION_ASSET_MANAGER_READ
+                                                 | IRIS_PERMISSION_ASSET_MANAGER_WRITE)
+        self._subject.create(f'/api/v2/war-rooms/{room_id}/members', {'user_id': member.get_identifier()})
+        self._subject.create(f'/manage/users/{member.get_identifier()}/customers/update',
+                             {'customers_membership': list(customers)})
+        return member
+
+    def _create_registry_asset(self, actor, room_id, customer_id, name):
+        return actor.create(f'/api/v2/war-rooms/{room_id}/scope/registry-assets/create',
+                            {'customer_id': customer_id, 'asset': {'asset_name': name, 'asset_type_id': 1}})
+
+    def test_registry_asset_created_without_case_should_show_its_customer(self):
+        room_id = self._room()
+        customer_id = self._subject.create_dummy_customer()
+        response = self._create_registry_asset(self._subject, room_id, customer_id, 'fw-room-01')
+        self.assertEqual(201, response.status_code)
+        self.assertEqual(('created', 'created'), (response.json()['asset'], response.json()['attachment']))
+
+        attached = self._subject.get(f'/api/v2/war-rooms/{room_id}/scope/registry-assets').json()['data']
+        self.assertEqual([('fw-room-01', customer_id, None)],
+                         [(row['asset_name'], row['customer_id'], row['case_id']) for row in attached])
+        self.assertIsNotNone(attached[0]['customer_name'])
+
+        customers = self._subject.get(f'/api/v2/war-rooms/{room_id}/scope/customers').json()['data']
+        entry = next(entry for entry in customers if entry['customer_id'] == customer_id)
+        self.assertEqual(([], 1), (entry['cases'], entry['registry_assets']))
+
+    def test_registry_asset_create_should_reuse_the_asset_of_the_customer(self):
+        room_id = self._room()
+        customer_id = self._subject.create_dummy_customer()
+        first = self._create_registry_asset(self._subject, room_id, customer_id, 'fw-room-02').json()
+        response = self._create_registry_asset(self._subject, room_id, customer_id, 'FW-room-02')
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(('existing', 'existing', first['managed_asset_id']),
+                         (response.json()['asset'], response.json()['attachment'],
+                          response.json()['managed_asset_id']))
+
+    def test_attached_registry_asset_should_count_for_its_customer(self):
+        room_id = self._room()
+        customer_id = self._subject.create_dummy_customer()
+        case_id = self._subject.create_dummy_case(customer_id)
+        self._subject.create(f'/api/v2/war-rooms/{room_id}/cases', {'case_id': case_id})
+        managed_asset_id = self._subject.create('/api/v2/manage/managed-assets', {
+            'name': 'registry-host', 'asset_type_id': 1, 'client_id': customer_id}).json()['managed_asset_id']
+        self._subject.create(f'/api/v2/war-rooms/{room_id}/scope/registry-assets',
+                             {'managed_asset_ids': [managed_asset_id]})
+        customers = self._subject.get(f'/api/v2/war-rooms/{room_id}/scope/customers').json()['data']
+        entry = next(entry for entry in customers if entry['customer_id'] == customer_id)
+        self.assertEqual(([case_id], 1), ([case['case_id'] for case in entry['cases']], entry['registry_assets']))
+
+    def test_registry_asset_create_should_be_refused_outside_the_customers_of_the_user(self):
+        room_id = self._room()
+        customer_id = self._subject.create_dummy_customer()
+        other_customer_id = self._subject.create_dummy_customer()
+        member = self._registry_writer(room_id, [customer_id])
+        response = self._create_registry_asset(member, room_id, other_customer_id, 'fw-room-03')
+        self.assertEqual(403, response.status_code)
+        response = self._create_registry_asset(member, room_id, customer_id, 'fw-room-03')
+        self.assertEqual(201, response.status_code)
+
+    def test_registry_asset_create_should_validate_the_payload(self):
+        room_id = self._room()
+        customer_id = self._subject.create_dummy_customer()
+        response = self._subject.create(f'/api/v2/war-rooms/{room_id}/scope/registry-assets/create',
+                                        {'customer_id': str(customer_id), 'asset': {'asset_name': 'x'}})
+        self.assertEqual(400, response.status_code)
+        response = self._subject.create(f'/api/v2/war-rooms/{room_id}/scope/registry-assets/create',
+                                        {'customer_id': customer_id, 'asset': {'asset_name': 'x'}})
         self.assertEqual(400, response.status_code)

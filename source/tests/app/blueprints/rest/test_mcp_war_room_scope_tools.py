@@ -71,6 +71,11 @@ class TestScopeLists(_ScopeTest):
         self.assertEqual([1, 2, 3], list_iocs.call_args.args[0])
         self.assertEqual(2, list_iocs.call_args.kwargs['page'])
 
+    def test_iocs_list_includes_the_iocs_of_the_war_room(self):
+        with patch(f'{_SCOPE}.war_room_scope_list_iocs', return_value={}) as list_iocs:
+            scope_tools.iris_war_room_scope_iocs_list({'war_room_id': 3})
+        self.assertEqual(3, list_iocs.call_args.kwargs['war_room_id'])
+
     def test_registry_list_is_empty_without_asset_manager_read(self):
         with patch(f'{_SCOPE}.ac_current_user_has_permission', return_value=False), \
                 patch(f'{_SCOPE}.war_room_managed_assets_list') as list_registry:

@@ -31,18 +31,28 @@ attached cases it can read and whether it can read vulnerabilities:
   only readable attached cases can be linked;
 - without the vulnerability permission, the vulnerability link and the
   registry findings are dropped from the rows and cannot be set.
+
+An asset can also be created in the registry from the war room, for a
+customer the caller can access (checked by the blueprint), and attached
+in the same call: the scope then holds it without any case.
 """
 
+from marshmallow import ValidationError
+
+from app.business.managed_assets import managed_assets_create
 from app.business.managed_assets import managed_assets_get
+from app.business.managed_assets import managed_assets_normalize_name
 from app.business.vulnerabilities import vulnerabilities_isoformat
 from app.business.vulnerabilities import vulnerabilities_parse_id
 from app.business.vulnerabilities import vulnerabilities_parse_text
 from app.business.vulnerabilities import vulnerabilities_serialize_short
 from app.business.vulnerability_findings import vulnerability_findings_managed_tags
+from app.datamgmt.manage.manage_managed_assets_db import managed_assets_db_get_by_identity
 from app.datamgmt.vulnerabilities.vulnerabilities_db import vulnerabilities_db_get
 from app.datamgmt.war_rooms.war_room_managed_assets_db import war_room_managed_assets_db_add
 from app.datamgmt.war_rooms.war_room_managed_assets_db import war_room_managed_assets_db_commit
 from app.datamgmt.war_rooms.war_room_managed_assets_db import war_room_managed_assets_db_count
+from app.datamgmt.war_rooms.war_room_managed_assets_db import war_room_managed_assets_db_customer_counts
 from app.datamgmt.war_rooms.war_room_managed_assets_db import war_room_managed_assets_db_delete
 from app.datamgmt.war_rooms.war_room_managed_assets_db import war_room_managed_assets_db_find
 from app.datamgmt.war_rooms.war_room_managed_assets_db import war_room_managed_assets_db_get
@@ -51,12 +61,23 @@ from app.iris_engine.utils.tracker import track_activity
 from app.models.errors import BusinessProcessingError
 from app.models.errors import ObjectNotFoundError
 from app.models.war_rooms import WarRoomManagedAsset
+from app.schema.marshables import ManagedAssetSchema
 
 
 WAR_ROOM_MANAGED_ASSETS_LIST_LIMIT = 2000
 WAR_ROOM_MANAGED_ASSETS_MAX_PER_ROOM = 5000
 WAR_ROOM_MANAGED_ASSETS_MAX_BATCH = 200
 _NOTE_MAX_LENGTH = 2000
+
+# Scope asset fields (the names used by the scope dialogs) -> registry columns.
+_REGISTRY_FIELDS = {
+    'asset_name': 'name',
+    'asset_type_id': 'asset_type_id',
+    'asset_description': 'description',
+    'asset_ip': 'ip',
+    'asset_domain': 'domain',
+    'asset_tags': 'tags',
+}
 
 
 def _serialize(row, include_vulnerabilities, tags):
@@ -106,6 +127,15 @@ def war_room_managed_assets_list(war_room_id, registry_scope, readable_case_ids,
         'truncated': truncated,
         'limit': WAR_ROOM_MANAGED_ASSETS_LIST_LIMIT,
     }
+
+
+def war_room_managed_assets_customer_counts(war_room_id, registry_scope, readable_case_ids):
+    """`{customer_id, customer_name, assets}` per customer: the distinct
+    registry assets attached to the room that the caller can see."""
+    return [
+        {'customer_id': row.customer_id, 'customer_name': row.customer_name, 'assets': int(row.assets or 0)}
+        for row in war_room_managed_assets_db_customer_counts(war_room_id, registry_scope, readable_case_ids)
+    ]
 
 
 def _parse_case_id(body, readable_case_ids):
@@ -185,6 +215,70 @@ def war_room_managed_assets_attach(war_room_id, body, user_id, registry_scope, r
     result['created'] = pending
     track_activity(f'attached {len(pending)} registry asset(s) to the scope', war_room_id=war_room_id)
     return result
+
+
+def _load_registry_asset(asset_payload, customer_id):
+    """A new, unsaved registry asset from the scope asset fields."""
+    if not isinstance(asset_payload, dict):
+        raise BusinessProcessingError('asset must be an object')
+    data = {'client_id': customer_id}
+    for key, column in _REGISTRY_FIELDS.items():
+        value = asset_payload.get(key)
+        if isinstance(value, str):
+            value = value.strip()
+        if value is not None and value != '':
+            data[column] = value
+    try:
+        return ManagedAssetSchema().load(data)
+    except ValidationError as exception:
+        raise BusinessProcessingError('Data error', data=exception.messages)
+
+
+def war_room_managed_assets_create(war_room_id, body, user, registry_scope, readable_case_ids):
+    """Create a registry asset for `customer_id` and attach it to the room
+    (optionally linked to an attached case, with a note).
+
+    The customer already holding an asset with this name and type, that
+    one is attached instead (`asset: existing`) and left untouched.
+    Returns `{managed_asset_id, attachment_id, asset, attachment}`, the
+    last two being `created` or `existing`."""
+    if not isinstance(body, dict):
+        raise BusinessProcessingError('Invalid body')
+    customer_id = vulnerabilities_parse_id(body.get('customer_id'), 'customer_id')
+    if customer_id is None:
+        raise BusinessProcessingError('customer_id is required')
+    case_id = _parse_case_id(body, readable_case_ids)
+    note = vulnerabilities_parse_text(body.get('note'), 'note', _NOTE_MAX_LENGTH)
+    asset = _load_registry_asset(body.get('asset'), customer_id)
+    if war_room_managed_assets_db_count(war_room_id) >= WAR_ROOM_MANAGED_ASSETS_MAX_PER_ROOM:
+        raise BusinessProcessingError(
+            f'A war room holds at most {WAR_ROOM_MANAGED_ASSETS_MAX_PER_ROOM} attached registry assets')
+
+    existing = managed_assets_db_get_by_identity(customer_id, managed_assets_normalize_name(asset.name),
+                                                 asset.asset_type_id)
+    if existing is None:
+        asset = managed_assets_create(asset, user)
+        asset_status = 'created'
+    elif _is_visible(existing.managed_asset_id, registry_scope):
+        asset = existing
+        asset_status = 'existing'
+    else:
+        raise BusinessProcessingError('An asset with this name and type already exists for this customer')
+
+    managed_asset_id = asset.managed_asset_id
+    asset_name = asset.name
+    attachment = war_room_managed_assets_db_find(war_room_id, managed_asset_id, case_id, None)
+    attachment_status = 'existing'
+    if attachment is None:
+        attachment = WarRoomManagedAsset(war_room_id=war_room_id, managed_asset_id=managed_asset_id,
+                                         case_id=case_id, vulnerability_id=None, note=note, added_by_id=user.id)
+        war_room_managed_assets_db_add(attachment)
+        if not war_room_managed_assets_db_commit():
+            raise BusinessProcessingError('This asset was attached meanwhile, reload and retry')
+        attachment_status = 'created'
+        track_activity(f'added registry asset "{asset_name}" to the scope', war_room_id=war_room_id)
+    return {'managed_asset_id': managed_asset_id, 'attachment_id': attachment.id, 'asset': asset_status,
+            'attachment': attachment_status}
 
 
 def _get_visible(war_room_id, attachment_id, registry_scope, readable_case_ids):

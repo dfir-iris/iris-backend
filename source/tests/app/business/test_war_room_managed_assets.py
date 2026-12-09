@@ -21,7 +21,10 @@
 import datetime
 from types import SimpleNamespace
 from unittest import TestCase
+from unittest.mock import MagicMock
 from unittest.mock import patch
+
+from marshmallow import ValidationError
 
 from app.business import war_room_managed_assets as biz
 from app.models.errors import BusinessProcessingError
@@ -221,3 +224,96 @@ class TestUpdateDetach(TestCase):
         self.mocks['get'].return_value = None
         with self.assertRaises(ObjectNotFoundError):
             biz.war_room_managed_assets_detach(9, 2, 'scope', [4])
+
+
+class TestCreate(TestCase):
+    """A registry asset created from the war room, for a customer, without any case."""
+
+    def setUp(self):
+        self.created = SimpleNamespace(managed_asset_id=40, name='fw-02', asset_type_id=2)
+        self.loaded = SimpleNamespace(name='fw-02', asset_type_id=2)
+        self.schema = MagicMock()
+        self.schema.return_value.load.return_value = self.loaded
+        self.mocks = {}
+        patches = {
+            'schema': patch(f'{_BIZ}.ManagedAssetSchema', self.schema),
+            'identity': patch(f'{_BIZ}.managed_assets_db_get_by_identity', return_value=None),
+            'create': patch(f'{_BIZ}.managed_assets_create', return_value=self.created),
+            'get': patch(f'{_BIZ}.managed_assets_get'),
+            'find': patch(f'{_BIZ}.war_room_managed_assets_db_find', return_value=None),
+            'count': patch(f'{_BIZ}.war_room_managed_assets_db_count', return_value=0),
+            'add': patch(f'{_BIZ}.war_room_managed_assets_db_add',
+                         side_effect=lambda attachment: setattr(attachment, 'id', 77)),
+            'commit': patch(f'{_BIZ}.war_room_managed_assets_db_commit', return_value=True),
+            'track': patch(f'{_BIZ}.track_activity'),
+        }
+        for name, patcher in patches.items():
+            self.mocks[name] = patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _create(self, body, readable=(4,)):
+        return biz.war_room_managed_assets_create(9, body, SimpleNamespace(id=3), 'scope', list(readable))
+
+    def test_create_should_add_the_asset_to_the_registry_and_attach_it_without_case(self):
+        out = self._create({'customer_id': 5, 'asset': {'asset_name': ' fw-02 ', 'asset_type_id': 2,
+                                                        'asset_ip': '10.0.0.2', 'asset_domain': '',
+                                                        'asset_compromise_status_id': 1}})
+        self.assertEqual(out, {'managed_asset_id': 40, 'attachment_id': 77, 'asset': 'created',
+                               'attachment': 'created'})
+        self.schema.return_value.load.assert_called_once_with(
+            {'client_id': 5, 'name': 'fw-02', 'asset_type_id': 2, 'ip': '10.0.0.2'})
+        self.mocks['identity'].assert_called_once_with(5, 'fw-02', 2)
+        self.mocks['create'].assert_called_once()
+        attachment = self.mocks['add'].call_args.args[0]
+        self.assertEqual((attachment.managed_asset_id, attachment.case_id, attachment.vulnerability_id,
+                          attachment.added_by_id), (40, None, None, 3))
+        self.mocks['track'].assert_called_once()
+
+    def test_create_should_attach_the_asset_the_customer_already_has(self):
+        self.mocks['identity'].return_value = SimpleNamespace(managed_asset_id=30, name='FW-02', asset_type_id=2)
+        out = self._create({'customer_id': 5, 'case_id': 4, 'asset': {'asset_name': 'fw-02', 'asset_type_id': 2}})
+        self.assertEqual((out['managed_asset_id'], out['asset'], out['attachment']), (30, 'existing', 'created'))
+        self.mocks['create'].assert_not_called()
+        self.assertEqual(self.mocks['add'].call_args.args[0].case_id, 4)
+
+    def test_create_should_refuse_an_existing_asset_the_caller_cannot_see(self):
+        self.mocks['identity'].return_value = SimpleNamespace(managed_asset_id=30, name='fw-02', asset_type_id=2)
+        self.mocks['get'].side_effect = ObjectNotFoundError()
+        with self.assertRaises(BusinessProcessingError):
+            self._create({'customer_id': 5, 'asset': {'asset_name': 'fw-02', 'asset_type_id': 2}})
+        self.mocks['add'].assert_not_called()
+
+    def test_create_should_not_attach_twice(self):
+        self.mocks['find'].return_value = SimpleNamespace(id=12)
+        out = self._create({'customer_id': 5, 'asset': {'asset_name': 'fw-02', 'asset_type_id': 2}})
+        self.assertEqual((out['attachment_id'], out['attachment']), (12, 'existing'))
+        self.mocks['commit'].assert_not_called()
+
+    def test_create_should_validate_before_creating_anything(self):
+        for body in ({'asset': {'asset_name': 'x', 'asset_type_id': 2}},
+                     {'customer_id': '5', 'asset': {'asset_name': 'x', 'asset_type_id': 2}},
+                     {'customer_id': 5, 'asset': 'x'},
+                     {'customer_id': 5, 'case_id': 6, 'asset': {'asset_name': 'x', 'asset_type_id': 2}}):
+            with self.assertRaises(BusinessProcessingError, msg=body):
+                self._create(body)
+        self.schema.return_value.load.side_effect = ValidationError({'name': ['required']})
+        with self.assertRaises(BusinessProcessingError) as raised:
+            self._create({'customer_id': 5, 'asset': {'asset_type_id': 2}})
+        self.assertEqual(raised.exception.get_data(), {'name': ['required']})
+        self.mocks['create'].assert_not_called()
+
+    def test_create_should_cap_the_room_before_creating_the_asset(self):
+        self.mocks['count'].return_value = biz.WAR_ROOM_MANAGED_ASSETS_MAX_PER_ROOM
+        with self.assertRaises(BusinessProcessingError):
+            self._create({'customer_id': 5, 'asset': {'asset_name': 'fw-02', 'asset_type_id': 2}})
+        self.mocks['create'].assert_not_called()
+
+
+class TestCustomerCounts(TestCase):
+
+    def test_counts_should_be_plain_entries(self):
+        rows = [SimpleNamespace(customer_id=1, customer_name='Acme', assets=3)]
+        with patch(f'{_BIZ}.war_room_managed_assets_db_customer_counts', return_value=rows) as counts:
+            out = biz.war_room_managed_assets_customer_counts(9, 'scope', [4])
+        counts.assert_called_once_with(9, 'scope', [4])
+        self.assertEqual(out, [{'customer_id': 1, 'customer_name': 'Acme', 'assets': 3}])

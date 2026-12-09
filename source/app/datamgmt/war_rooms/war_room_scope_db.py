@@ -17,7 +17,7 @@
 #  Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 """Persistence helpers for the war-room scope (assets / IOCs of the
-attached cases, staged objects).
+attached cases, IOCs of the room itself, staged objects).
 
 Every read helper takes the explicit list of case ids the caller is
 allowed to see: the blueprint computes it (attached ∩ readable), this
@@ -26,7 +26,11 @@ layer never widens it.
 
 from sqlalchemy import case as sa_case
 from sqlalchemy import func
+from sqlalchemy import null
 from sqlalchemy import or_
+from sqlalchemy import select
+from sqlalchemy import union_all
+from sqlalchemy.exc import IntegrityError
 
 from app.datamgmt.vulnerabilities.vulnerabilities_db import findings_db_asset_counts_subquery
 from app.datamgmt.vulnerabilities.vulnerabilities_db import findings_db_asset_ids_with_vulnerability
@@ -46,6 +50,7 @@ from app.models.models import IocType
 from app.models.war_rooms import WarRoomCase
 from app.models.war_rooms import WarRoomChatMessage
 from app.models.war_rooms import WarRoomDecision
+from app.models.war_rooms import WarRoomIoc
 from app.models.war_rooms import WarRoomStagedObject
 
 
@@ -337,29 +342,48 @@ def war_room_scope_db_iocs(case_ids, search=None, limit=5000, keys=None):
     )
 
 
-def war_room_scope_db_ioc_keys_page(case_ids, search=None, offset=0, limit=100, sort='value'):
-    """One page of distinct IOC group keys over `case_ids`, as rows
-    `(key, case_count)`. `sort` is `'value'` (alphabetical) or `'spread'`
-    (seen in the most cases first)."""
-    if not case_ids:
+def _ioc_keys_subquery(case_ids, war_room_id, search):
+    """Rows `(key, case_id)` of the IOCs of `case_ids` and, with
+    `war_room_id`, of the room's own IOCs (`case_id` NULL). None when
+    there is nothing to read."""
+    parts = []
+    if case_ids:
+        parts.append(_filter_iocs(select(_ioc_key().label('key'), Ioc.case_id.label('case_id')),
+                                  case_ids, search=search))
+    if war_room_id is not None:
+        parts.append(_filter_room_iocs(select(_room_ioc_key().label('key'), null().label('case_id')),
+                                       war_room_id, search=search))
+    if not parts:
+        return None
+    if len(parts) == 1:
+        return parts[0].subquery()
+    return union_all(*parts).subquery()
+
+
+def war_room_scope_db_ioc_keys_page(case_ids, search=None, offset=0, limit=100, sort='value', war_room_id=None):
+    """One page of distinct IOC group keys over `case_ids` and, with
+    `war_room_id`, the room's own IOCs, as rows `(key, case_count)`.
+    `sort` is `'value'` (alphabetical) or `'spread'` (seen in the most
+    cases first; the room is not a case)."""
+    keys = _ioc_keys_subquery(case_ids, war_room_id, search)
+    if keys is None:
         return []
-    key = _ioc_key()
-    case_count = func.count(func.distinct(Ioc.case_id))
-    query = _filter_iocs(db.session.query(key.label('key'), case_count.label('case_count')), case_ids, search=search)
-    query = query.group_by(key)
+    case_count = func.count(func.distinct(keys.c.case_id))
+    query = select(keys.c.key, case_count.label('case_count')).group_by(keys.c.key)
     if sort == 'spread':
-        query = query.order_by(case_count.desc(), key.asc())
+        query = query.order_by(case_count.desc(), keys.c.key.asc())
     else:
-        query = query.order_by(key.asc())
-    return query.offset(offset).limit(limit).all()
+        query = query.order_by(keys.c.key.asc())
+    return db.session.execute(query.offset(offset).limit(limit)).all()
 
 
-def war_room_scope_db_ioc_keys_count(case_ids, search=None):
-    """Number of distinct IOC group keys over `case_ids`."""
-    if not case_ids:
+def war_room_scope_db_ioc_keys_count(case_ids, search=None, war_room_id=None):
+    """Number of distinct IOC group keys over `case_ids` and, with
+    `war_room_id`, the room's own IOCs."""
+    keys = _ioc_keys_subquery(case_ids, war_room_id, search)
+    if keys is None:
         return 0
-    query = _filter_iocs(db.session.query(func.count(func.distinct(_ioc_key()))), case_ids, search=search)
-    return query.scalar() or 0
+    return db.session.execute(select(func.count(func.distinct(keys.c.key)))).scalar() or 0
 
 
 def war_room_scope_db_ioc_case_counts(case_ids, search=None):
@@ -371,6 +395,123 @@ def war_room_scope_db_ioc_case_counts(case_ids, search=None):
         case_ids, search=search,
     )
     return query.group_by(Ioc.case_id).all()
+
+
+def _room_ioc_key():
+    return func.lower(func.trim(WarRoomIoc.ioc_value))
+
+
+def _filter_room_iocs(query, war_room_id, search=None):
+    query = query.filter(WarRoomIoc.war_room_id == war_room_id)
+    if search:
+        pattern = f'%{_escape_like(search)}%'
+        query = query.filter(or_(
+            WarRoomIoc.ioc_value.ilike(pattern, escape='\\'),
+            WarRoomIoc.ioc_description.ilike(pattern, escape='\\'),
+            WarRoomIoc.ioc_tags.ilike(pattern, escape='\\'),
+        ))
+    return query
+
+
+def war_room_scope_db_room_iocs(war_room_id, search=None, limit=5000, keys=None, ids=None):
+    """IOCs of the war room itself, at most `limit + 1` rows (caller
+    detects truncation). `keys` restricts to the given group keys, `ids`
+    to the given room IOC ids."""
+    query = (
+        db.session.query(
+            WarRoomIoc.id,
+            WarRoomIoc.ioc_value,
+            WarRoomIoc.ioc_type_id,
+            IocType.type_name.label('ioc_type_name'),
+            WarRoomIoc.ioc_tlp_id,
+            Tlp.tlp_name,
+            WarRoomIoc.ioc_description,
+            WarRoomIoc.ioc_tags,
+            WarRoomIoc.created_at,
+            WarRoomIoc.updated_at,
+            User.name.label('created_by_name'),
+        )
+        .outerjoin(IocType, IocType.type_id == WarRoomIoc.ioc_type_id)
+        .outerjoin(Tlp, Tlp.tlp_id == WarRoomIoc.ioc_tlp_id)
+        .outerjoin(User, User.id == WarRoomIoc.created_by_id)
+    )
+    query = _filter_room_iocs(query, war_room_id, search=search)
+    if keys is not None:
+        if not keys:
+            return []
+        query = query.filter(_room_ioc_key().in_(list(keys)))
+    if ids is not None:
+        if not ids:
+            return []
+        query = query.filter(WarRoomIoc.id.in_(list(ids)))
+    return (
+        query
+        .order_by(WarRoomIoc.ioc_value.asc(), WarRoomIoc.id.asc())
+        .limit(limit + 1)
+        .all()
+    )
+
+
+def war_room_scope_db_room_ioc_count(war_room_id, search=None):
+    query = _filter_room_iocs(db.session.query(func.count(WarRoomIoc.id)), war_room_id, search=search)
+    return query.scalar() or 0
+
+
+def war_room_scope_db_room_ioc_get(war_room_id, room_ioc_id):
+    return WarRoomIoc.query.filter(
+        WarRoomIoc.war_room_id == war_room_id,
+        WarRoomIoc.id == room_ioc_id,
+    ).first()
+
+
+def war_room_scope_db_room_iocs_by_ids(war_room_id, room_ioc_ids):
+    if not room_ioc_ids:
+        return []
+    return WarRoomIoc.query.filter(
+        WarRoomIoc.war_room_id == war_room_id,
+        WarRoomIoc.id.in_(list(room_ioc_ids)),
+    ).all()
+
+
+def war_room_scope_db_find_room_ioc(war_room_id, ioc_value):
+    """Id of the room IOC holding the same indicator (mirrors
+    `war_room_scope_db_find_ioc`)."""
+    row = (
+        db.session.query(WarRoomIoc.id)
+        .filter(
+            WarRoomIoc.war_room_id == war_room_id,
+            _room_ioc_key() == (ioc_value or '').strip().lower(),
+        )
+        .first()
+    )
+    return row.id if row else None
+
+
+def war_room_scope_db_room_ioc_add(room_ioc) -> bool:
+    """Add and commit; False (rolled back) when the room already holds
+    the indicator."""
+    db.session.add(room_ioc)
+    return _commit_unique()
+
+
+def war_room_scope_db_room_ioc_save() -> bool:
+    """Commit; False (rolled back) when the room already holds the
+    indicator."""
+    return _commit_unique()
+
+
+def war_room_scope_db_room_ioc_delete(room_ioc):
+    db.session.delete(room_ioc)
+    db.session.commit()
+
+
+def _commit_unique() -> bool:
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return False
+    return True
 
 
 def war_room_scope_db_assets_by_ids(asset_ids):

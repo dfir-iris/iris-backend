@@ -29,6 +29,10 @@ Objects are created in cases through the regular case business
 functions (`assets_create`, `iocs_create`) so module hooks, object
 history, webhooks and activity logging keep firing exactly as when the
 object is created from the case itself.
+
+The room can also hold IOCs of its own (`WarRoomIoc`), without any case:
+they are listed with the IOCs of the cases under the same indicator key,
+edited in place and pushed to cases on demand.
 """
 
 import csv
@@ -63,6 +67,7 @@ from app.datamgmt.war_rooms.war_room_scope_db import war_room_scope_db_cases
 from app.datamgmt.war_rooms.war_room_scope_db import war_room_scope_db_chat_message_in_room
 from app.datamgmt.war_rooms.war_room_scope_db import war_room_scope_db_decision_in_room
 from app.datamgmt.war_rooms.war_room_scope_db import war_room_scope_db_find_asset
+from app.datamgmt.war_rooms.war_room_scope_db import war_room_scope_db_find_room_ioc
 from app.datamgmt.war_rooms.war_room_scope_db import war_room_scope_db_flag_exists
 from app.datamgmt.war_rooms.war_room_scope_db import war_room_scope_db_flag_totals
 from app.datamgmt.war_rooms.war_room_scope_db import war_room_scope_db_find_ioc
@@ -73,6 +78,13 @@ from app.datamgmt.war_rooms.war_room_scope_db import war_room_scope_db_ioc_keys_
 from app.datamgmt.war_rooms.war_room_scope_db import war_room_scope_db_iocs
 from app.datamgmt.war_rooms.war_room_scope_db import war_room_scope_db_iocs_by_ids
 from app.datamgmt.war_rooms.war_room_scope_db import war_room_scope_db_rollback
+from app.datamgmt.war_rooms.war_room_scope_db import war_room_scope_db_room_ioc_add
+from app.datamgmt.war_rooms.war_room_scope_db import war_room_scope_db_room_ioc_count
+from app.datamgmt.war_rooms.war_room_scope_db import war_room_scope_db_room_ioc_delete
+from app.datamgmt.war_rooms.war_room_scope_db import war_room_scope_db_room_ioc_get
+from app.datamgmt.war_rooms.war_room_scope_db import war_room_scope_db_room_ioc_save
+from app.datamgmt.war_rooms.war_room_scope_db import war_room_scope_db_room_iocs
+from app.datamgmt.war_rooms.war_room_scope_db import war_room_scope_db_room_iocs_by_ids
 from app.datamgmt.war_rooms.war_room_scope_db import war_room_scope_db_staged_add
 from app.datamgmt.war_rooms.war_room_scope_db import war_room_scope_db_staged_count
 from app.datamgmt.war_rooms.war_room_scope_db import war_room_scope_db_staged_delete
@@ -86,6 +98,7 @@ from app.logger import logger
 from app.models.assets import CompromiseStatus
 from app.models.errors import BusinessProcessingError
 from app.models.errors import ObjectNotFoundError
+from app.models.war_rooms import WarRoomIoc
 from app.models.war_rooms import WarRoomStagedObject
 from app.schema.marshables import CaseAssetsSchema
 from app.schema.marshables import IocSchemaForAPIV2
@@ -97,6 +110,7 @@ WAR_ROOM_SCOPE_MAX_TARGETS = 50
 WAR_ROOM_SCOPE_MAX_BULK_FLAG = 500
 WAR_ROOM_SCOPE_MAX_BULK_FLAGS_PER_CALL = 20
 WAR_ROOM_SCOPE_MAX_STAGED = 500
+WAR_ROOM_SCOPE_MAX_ROOM_IOCS = 5000
 WAR_ROOM_SCOPE_DEFAULT_PER_PAGE = 100
 WAR_ROOM_SCOPE_MAX_PER_PAGE = 500
 WAR_ROOM_SCOPE_EXPORT_FORMATS = ('txt', 'csv', 'stix')
@@ -122,6 +136,7 @@ _MAX_NOTE = 4000
 _DENIED_CASE_MESSAGE = 'Case not attached to this war room or access denied'
 _SOURCE_NOT_FOUND_MESSAGE = 'Source object not found'
 _UNEXPECTED_ERROR_MESSAGE = 'Unexpected error, the object was not created'
+_ROOM_IOC_EXISTS_MESSAGE = 'The war room already holds this IOC'
 
 _CSV_DANGEROUS_PREFIXES = ('=', '+', '-', '@', '\t', '\r')
 
@@ -514,6 +529,24 @@ def _serialize_scope_ioc(row):
     }
 
 
+def _serialize_room_ioc(row):
+    """An IOC held by the war room itself: no case, no customer."""
+    return {
+        'room_ioc_id': row.id,
+        'ioc_value': row.ioc_value,
+        'ioc_type_id': row.ioc_type_id,
+        'ioc_type_name': row.ioc_type_name,
+        'ioc_tlp_id': row.ioc_tlp_id,
+        'tlp_name': row.tlp_name,
+        'ioc_description': row.ioc_description,
+        'ioc_tags': row.ioc_tags,
+        'created_at': row.created_at.isoformat() if row.created_at else None,
+        'updated_at': row.updated_at.isoformat() if row.updated_at else None,
+        'created_by_name': row.created_by_name,
+        'group_key': _ioc_group_key(row.ioc_value),
+    }
+
+
 def _parse_pagination(page, per_page):
     """`(page, per_page)` or None when `page` is absent (legacy, unpaginated
     listing capped at WAR_ROOM_SCOPE_LIST_LIMIT)."""
@@ -697,11 +730,29 @@ def _list_assets(readable_case_ids, search, flag, without_flag, case_id, custome
     }
 
 
-def war_room_scope_list_customers(readable_case_ids, include_vulnerabilities=True):
+def _customer_entry(customers, customer_id, customer_name, with_registry):
+    entry = customers.get(customer_id)
+    if entry is None:
+        entry = {'customer_id': customer_id, 'customer_name': customer_name, 'cases': [],
+                 'assets': 0, 'done': 0, 'compromised': 0, 'iocs': 0, 'vuln_open': 0, 'vuln_exploited_open': 0}
+        if with_registry:
+            entry['registry_assets'] = 0
+        customers[customer_id] = entry
+    return entry
+
+
+def war_room_scope_list_customers(readable_case_ids, include_vulnerabilities=True, registry_counts=None):
     """The customers of the readable attached cases, with their cases and
     the asset / IOC totals over them. Cases without a customer are
     grouped under `customer_id: None`. Without `include_vulnerabilities`
-    the vulnerability totals are left out."""
+    the vulnerability totals are left out.
+
+    `registry_counts` (`{customer_id, customer_name, assets}` entries, the
+    registry assets attached to the room per customer, see
+    `war_room_managed_assets_customer_counts`) adds `registry_assets` to
+    every customer and lists the customers known only through those
+    assets, with no case."""
+    with_registry = registry_counts is not None
     case_ids = list(readable_case_ids)
     breakdown = {row.case_id: row for row in war_room_scope_db_assets_breakdown(case_ids)}
     compromised = {row.case_id: int(row.assets or 0)
@@ -709,11 +760,7 @@ def war_room_scope_list_customers(readable_case_ids, include_vulnerabilities=Tru
     iocs = {row.case_id: int(row.iocs or 0) for row in war_room_scope_db_ioc_case_counts(case_ids)}
     customers = {}
     for row in war_room_scope_db_cases(case_ids):
-        entry = customers.get(row.customer_id)
-        if entry is None:
-            entry = {'customer_id': row.customer_id, 'customer_name': row.customer_name, 'cases': [],
-                     'assets': 0, 'done': 0, 'compromised': 0, 'iocs': 0, 'vuln_open': 0, 'vuln_exploited_open': 0}
-            customers[row.customer_id] = entry
+        entry = _customer_entry(customers, row.customer_id, row.customer_name, with_registry)
         entry['cases'].append({'case_id': row.case_id, 'case_name': row.case_name})
         totals = breakdown.get(row.case_id)
         if totals is not None:
@@ -723,6 +770,9 @@ def war_room_scope_list_customers(readable_case_ids, include_vulnerabilities=Tru
             entry['vuln_exploited_open'] += int(totals.vuln_exploited_open or 0)
         entry['compromised'] += compromised.get(row.case_id, 0)
         entry['iocs'] += iocs.get(row.case_id, 0)
+    for count in registry_counts or ():
+        entry = _customer_entry(customers, count['customer_id'], count['customer_name'], with_registry)
+        entry['registry_assets'] += int(count['assets'] or 0)
     data = sorted(customers.values(), key=lambda entry: (entry['customer_id'] is None,
                                                          (entry['customer_name'] or '').lower()))
     if not include_vulnerabilities:
@@ -732,7 +782,12 @@ def war_room_scope_list_customers(readable_case_ids, include_vulnerabilities=Tru
     return {'data': data}
 
 
-def war_room_scope_list_iocs(readable_case_ids, search=None, case_id=None, page=None, per_page=None, sort=None):
+def _ioc_key(value):
+    return (value or '').strip().lower()
+
+
+def war_room_scope_list_iocs(readable_case_ids, search=None, case_id=None, page=None, per_page=None, sort=None,
+                             war_room_id=None):
     """IOCs of the readable attached cases.
 
     Without `page`, at most WAR_ROOM_SCOPE_LIST_LIMIT rows. With `page`,
@@ -740,38 +795,55 @@ def war_room_scope_list_iocs(readable_case_ids, search=None, case_id=None, page=
     trimmed lower-cased value): one page of indicators with every row of
     each, `total` the number of distinct indicators and `case_totals` the
     number of distinct indicators per case. `sort` is `value` or `spread`
-    (indicators seen in the most cases first)."""
+    (indicators seen in the most cases first).
+
+    With `war_room_id`, the IOCs the room holds itself (no case) come in
+    `room_iocs`, under the same indicator keys, and `room_total` is their
+    number. Without a case filter they are indicators like the others
+    (paginated, counted in `total`); with one, only those sharing an
+    indicator with the listed IOCs are returned."""
     search = _parse_search(search)
     case_filter = _parse_optional_int_arg(case_id, 'case_id')
     pagination = _parse_pagination(page, per_page)
     sort = _parse_sort(sort, _IOC_SORTS)
     case_ids = _restrict_case_ids(readable_case_ids, case_filter)
+    with_room = war_room_id is not None
+    room_keys_listed = with_room and case_filter is None
 
     if pagination is None:
         rows = war_room_scope_db_iocs(case_ids, search=search, limit=WAR_ROOM_SCOPE_LIST_LIMIT)
         truncated = len(rows) > WAR_ROOM_SCOPE_LIST_LIMIT
-        return {
-            'data': [_serialize_scope_ioc(row) for row in rows[:WAR_ROOM_SCOPE_LIST_LIMIT]],
+        rows = rows[:WAR_ROOM_SCOPE_LIST_LIMIT]
+        result = {
+            'data': [_serialize_scope_ioc(row) for row in rows],
             'truncated': truncated,
             'limit': WAR_ROOM_SCOPE_LIST_LIMIT,
             'cases': _cases_info(list(readable_case_ids)),
         }
+        if with_room:
+            keys = None if room_keys_listed else {_ioc_key(row.ioc_value) for row in rows}
+            room_rows = war_room_scope_db_room_iocs(war_room_id, search=search, limit=WAR_ROOM_SCOPE_LIST_LIMIT,
+                                                    keys=keys)
+            result['truncated'] = truncated or len(room_rows) > WAR_ROOM_SCOPE_LIST_LIMIT
+            result['room_iocs'] = [_serialize_room_ioc(row) for row in room_rows[:WAR_ROOM_SCOPE_LIST_LIMIT]]
+        return result
 
     page, per_page = pagination
+    room_id = war_room_id if room_keys_listed else None
     key_rows = war_room_scope_db_ioc_keys_page(case_ids, search=search, offset=(page - 1) * per_page,
-                                               limit=per_page, sort=sort)
+                                               limit=per_page, sort=sort, war_room_id=room_id)
     keys = [row.key for row in key_rows]
     rows = war_room_scope_db_iocs(case_ids, search=search, limit=_MAX_IOC_PAGE_ROWS, keys=keys) if keys else []
     truncated = len(rows) > _MAX_IOC_PAGE_ROWS
     rows = rows[:_MAX_IOC_PAGE_ROWS]
     rank = {key: index for index, key in enumerate(keys)}
-    rows = sorted(rows, key=lambda row: rank.get((row.ioc_value or '').strip().lower(), len(rank)))
-    return {
+    rows = sorted(rows, key=lambda row: rank.get(_ioc_key(row.ioc_value), len(rank)))
+    result = {
         'data': [_serialize_scope_ioc(row) for row in rows],
         'truncated': truncated,
         'limit': per_page,
         'cases': _cases_info(list(readable_case_ids)),
-        'total': war_room_scope_db_ioc_keys_count(case_ids, search=search),
+        'total': war_room_scope_db_ioc_keys_count(case_ids, search=search, war_room_id=room_id),
         'page': page,
         'per_page': per_page,
         'sort': sort,
@@ -779,6 +851,14 @@ def war_room_scope_list_iocs(readable_case_ids, search=None, case_id=None, page=
                         for row in sorted(war_room_scope_db_ioc_case_counts(case_ids, search=search),
                                           key=lambda row: row.case_id)],
     }
+    if with_room:
+        # One room IOC per indicator at most (unique index), so a page of
+        # keys never holds more than `per_page` of them.
+        room_rows = war_room_scope_db_room_iocs(war_room_id, search=search, limit=per_page, keys=keys) if keys else []
+        room_rows = sorted(room_rows[:per_page], key=lambda row: rank.get(_ioc_key(row.ioc_value), len(rank)))
+        result['room_iocs'] = [_serialize_room_ioc(row) for row in room_rows]
+        result['room_total'] = war_room_scope_db_room_ioc_count(war_room_id, search=search)
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -938,12 +1018,9 @@ def _ioc_copy_payload(ioc):
 
 def _push_objects(war_room_id, user, object_type, source_ids, case_ids, readable_case_ids, writable_case_ids):
     id_key = 'asset_id' if object_type == 'asset' else 'ioc_id'
-    new_key = f'new_{id_key}'
-    existing_key = f'existing_{id_key}'
     source_ids = _validate_id_list(source_ids, f'{id_key}s', WAR_ROOM_SCOPE_MAX_SOURCES)
     target_case_ids = _validate_id_list(case_ids, 'case_ids', WAR_ROOM_SCOPE_MAX_TARGETS)
     readable = set(readable_case_ids)
-    writable = set(writable_case_ids)
 
     if object_type == 'asset':
         sources = {obj.asset_id: obj for obj in war_room_scope_db_assets_by_ids(source_ids)}
@@ -959,12 +1036,25 @@ def _push_objects(war_room_id, user, object_type, source_ids, case_ids, readable
             continue
         payloads[source_id] = _asset_copy_payload(source) if object_type == 'asset' else _ioc_copy_payload(source)
 
+    return _push_payloads(war_room_id, user, object_type, id_key, source_ids, payloads, target_case_ids,
+                          writable_case_ids)
+
+
+def _push_payloads(war_room_id, user, object_type, source_key, source_ids, payloads, target_case_ids,
+                   writable_case_ids):
+    """Create the copy `payloads` (`{source id: payload}`) in every target
+    case; a source without payload is reported as not found. Result rows
+    carry the source id under `source_key`."""
+    id_key = 'asset_id' if object_type == 'asset' else 'ioc_id'
+    new_key = f'new_{id_key}'
+    existing_key = f'existing_{id_key}'
+    writable = set(writable_case_ids)
     results = []
     created = 0
     for source_id in source_ids:
         clean = payloads.get(source_id)
         for case_id in target_case_ids:
-            row = {id_key: source_id, 'case_id': case_id}
+            row = {source_key: source_id, 'case_id': case_id}
             if clean is None:
                 row.update({'status': 'denied', 'message': _SOURCE_NOT_FOUND_MESSAGE})
             elif case_id not in writable:
@@ -1000,6 +1090,89 @@ def war_room_scope_push_assets(war_room_id, user, asset_ids, case_ids, readable_
 
 def war_room_scope_push_iocs(war_room_id, user, ioc_ids, case_ids, readable_case_ids, writable_case_ids):
     return _push_objects(war_room_id, user, 'ioc', ioc_ids, case_ids, readable_case_ids, writable_case_ids)
+
+
+def war_room_scope_push_room_iocs(war_room_id, user, room_ioc_ids, case_ids, writable_case_ids):
+    """Copy IOCs held by the war room to attached cases. The room keeps
+    its own copy; result rows are keyed by `room_ioc_id`."""
+    source_ids = _validate_id_list(room_ioc_ids, 'room_ioc_ids', WAR_ROOM_SCOPE_MAX_SOURCES)
+    target_case_ids = _validate_id_list(case_ids, 'case_ids', WAR_ROOM_SCOPE_MAX_TARGETS)
+    payloads = {room_ioc.id: _ioc_copy_payload(room_ioc)
+                for room_ioc in war_room_scope_db_room_iocs_by_ids(war_room_id, source_ids)}
+    return _push_payloads(war_room_id, user, 'ioc', 'room_ioc_id', source_ids, payloads, target_case_ids,
+                          writable_case_ids)
+
+
+# ---------------------------------------------------------------------------
+# IOCs held by the war room itself
+# ---------------------------------------------------------------------------
+
+_ROOM_IOC_FIELDS = ('ioc_value', 'ioc_type_id', 'ioc_tlp_id', 'ioc_description', 'ioc_tags')
+
+
+def _room_ioc_view(war_room_id, room_ioc_id):
+    rows = war_room_scope_db_room_iocs(war_room_id, limit=1, ids=[room_ioc_id])
+    if not rows:
+        raise ObjectNotFoundError()
+    return _serialize_room_ioc(rows[0])
+
+
+def war_room_scope_room_ioc_get(war_room_id, room_ioc_id):
+    room_ioc = war_room_scope_db_room_ioc_get(war_room_id, room_ioc_id)
+    if room_ioc is None:
+        raise ObjectNotFoundError()
+    return room_ioc
+
+
+def war_room_scope_create_room_ioc(war_room_id, user_id, ioc_payload):
+    """Add an IOC to the war room itself, without any case nor staging.
+    The room holds one IOC per indicator: when it already holds this one,
+    it is returned untouched with `status: exists`."""
+    clean = _validate_ioc_payload(ioc_payload)
+    existing_id = war_room_scope_db_find_room_ioc(war_room_id, clean['ioc_value'])
+    if existing_id is not None:
+        return {'status': 'exists', 'room_ioc': _room_ioc_view(war_room_id, existing_id)}
+    if war_room_scope_db_room_ioc_count(war_room_id) >= WAR_ROOM_SCOPE_MAX_ROOM_IOCS:
+        raise BusinessProcessingError(f'A war room holds at most {WAR_ROOM_SCOPE_MAX_ROOM_IOCS} IOCs of its own')
+    room_ioc = WarRoomIoc(war_room_id=war_room_id, created_by_id=user_id, updated_by_id=user_id, **clean)
+    if not war_room_scope_db_room_ioc_add(room_ioc):
+        # Added concurrently by someone else.
+        existing_id = war_room_scope_db_find_room_ioc(war_room_id, clean['ioc_value'])
+        if existing_id is None:
+            raise BusinessProcessingError(_ROOM_IOC_EXISTS_MESSAGE)
+        return {'status': 'exists', 'room_ioc': _room_ioc_view(war_room_id, existing_id)}
+    track_activity(f'added IOC "{clean["ioc_value"]}" to the war room scope', war_room_id=war_room_id)
+    return {'status': 'created', 'room_ioc': _room_ioc_view(war_room_id, room_ioc.id)}
+
+
+def war_room_scope_update_room_ioc(war_room_id, user_id, room_ioc_id, ioc_payload):
+    """Edit an IOC of the war room. Fields left out keep their value,
+    `null` clears an optional one; the result is validated as a whole."""
+    if not isinstance(ioc_payload, dict):
+        raise BusinessProcessingError('ioc must be an object')
+    room_ioc = war_room_scope_room_ioc_get(war_room_id, room_ioc_id)
+    merged = {field: getattr(room_ioc, field) for field in _ROOM_IOC_FIELDS}
+    merged.update({field: ioc_payload[field] for field in _ROOM_IOC_FIELDS if field in ioc_payload})
+    clean = _validate_ioc_payload(merged)
+    existing_id = war_room_scope_db_find_room_ioc(war_room_id, clean['ioc_value'])
+    if existing_id is not None and existing_id != room_ioc.id:
+        raise BusinessProcessingError(_ROOM_IOC_EXISTS_MESSAGE)
+    for field in _ROOM_IOC_FIELDS:
+        setattr(room_ioc, field, clean.get(field))
+    room_ioc.updated_by_id = user_id
+    room_ioc.updated_at = datetime.datetime.utcnow()
+    if not war_room_scope_db_room_ioc_save():
+        raise BusinessProcessingError(_ROOM_IOC_EXISTS_MESSAGE)
+    track_activity(f'updated IOC "{clean["ioc_value"]}" in the war room scope', war_room_id=war_room_id)
+    return _room_ioc_view(war_room_id, room_ioc_id)
+
+
+def war_room_scope_delete_room_ioc(war_room_id, room_ioc_id):
+    """Remove an IOC from the war room. Copies pushed to cases stay."""
+    room_ioc = war_room_scope_room_ioc_get(war_room_id, room_ioc_id)
+    value = room_ioc.ioc_value
+    war_room_scope_db_room_ioc_delete(room_ioc)
+    track_activity(f'removed IOC "{value}" from the war room scope', war_room_id=war_room_id)
 
 
 # ---------------------------------------------------------------------------
@@ -1332,21 +1505,25 @@ def _tlp_rank(tlp_name):
     return _TLP_RANK.get(tlp_name.strip().lower(), -1)
 
 
-def _group_iocs_for_export(rows, include_red):
-    """Dedup on (type, value); keep the most restrictive TLP of the group."""
+def _group_iocs_for_export(rows, include_red, room_rows=()):
+    """Dedup on (type, value); keep the most restrictive TLP of the group.
+    `room_rows` are the IOCs held by the war room itself (`war_room`)."""
     groups = {}
-    for row in rows:
+    for row, in_room in [(row, False) for row in rows] + [(row, True) for row in room_rows]:
         if row.ioc_value is None:
             continue
         key = (row.ioc_type_id, row.ioc_value)
         group = groups.get(key)
         if group is None:
             group = {'value': row.ioc_value, 'type_name': row.ioc_type_name, 'tlp_name': row.tlp_name,
-                     'cases': {}}
+                     'cases': {}, 'war_room': False}
             groups[key] = group
         elif _tlp_rank(row.tlp_name) > _tlp_rank(group['tlp_name']):
             group['tlp_name'] = row.tlp_name
-        group['cases'][row.case_id] = row.case_name
+        if in_room:
+            group['war_room'] = True
+        else:
+            group['cases'][row.case_id] = row.case_name
 
     exported = []
     for group in groups.values():
@@ -1375,7 +1552,9 @@ def _export_csv(groups):
     writer = csv.writer(buffer)
     writer.writerow(['value', 'type', 'tlp', 'cases'])
     for group in groups:
-        cases = '; '.join(f'#{case_id} {name or ""}'.strip() for case_id, name in sorted(group['cases'].items()))
+        holders = ['war room'] if group['war_room'] else []
+        holders += [f'#{case_id} {name or ""}'.strip() for case_id, name in sorted(group['cases'].items())]
+        cases = '; '.join(holders)
         writer.writerow([_csv_safe(group['value']), _csv_safe(group['type_name']),
                          _csv_safe(group['tlp_name']), _csv_safe(cases)])
     return buffer.getvalue()
@@ -1435,12 +1614,14 @@ def _export_stix(groups, now=None):
     return json.dumps(bundle, indent=2)
 
 
-def war_room_scope_export_iocs(readable_case_ids, export_format, include_red=False):
-    """Returns `(content, mimetype, extension)`."""
+def war_room_scope_export_iocs(readable_case_ids, export_format, include_red=False, war_room_id=None):
+    """Returns `(content, mimetype, extension)`. With `war_room_id`, the
+    IOCs held by the room itself are exported too."""
     if export_format not in WAR_ROOM_SCOPE_EXPORT_FORMATS:
         raise BusinessProcessingError(f'format must be one of {", ".join(WAR_ROOM_SCOPE_EXPORT_FORMATS)}')
     rows = war_room_scope_db_iocs(list(readable_case_ids), limit=_EXPORT_LIMIT)
-    groups = _group_iocs_for_export(rows[:_EXPORT_LIMIT], include_red)
+    room_rows = war_room_scope_db_room_iocs(war_room_id, limit=_EXPORT_LIMIT) if war_room_id is not None else []
+    groups = _group_iocs_for_export(rows[:_EXPORT_LIMIT], include_red, room_rows[:_EXPORT_LIMIT])
     if export_format == 'txt':
         return _export_txt(groups), 'text/plain', 'txt'
     if export_format == 'csv':
