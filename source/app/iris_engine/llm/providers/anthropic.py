@@ -35,6 +35,11 @@ from typing import Any, Iterator
 
 import requests
 
+from app.iris_engine.llm.prompt_cache import CACHE_CONTROL
+from app.iris_engine.llm.prompt_cache import SESSION_HEADER
+from app.iris_engine.llm.prompt_cache import prompt_cache_breakpoints
+from app.iris_engine.llm.prompt_cache import prompt_cache_mark_blocks
+from app.iris_engine.llm.prompt_cache import prompt_cache_markable
 from app.iris_engine.llm.providers.base import (
     ChatMessage,
     Error,
@@ -75,13 +80,17 @@ class AnthropicProvider(LLMProvider):
         messages: list[ChatMessage],
         tools: list[ToolSpec],
         max_tokens: int = 4096,
+        session_id: str | None = None,
     ) -> Iterator[LLMEvent]:
-        body = self._build_body(model, system, messages, tools, max_tokens)
+        body = self._build_body(model, system, messages, tools, max_tokens,
+                                cache=session_id is not None)
         headers = {
             'x-api-key': self._api_key,
             'anthropic-version': _ANTHROPIC_VERSION,
             'content-type': 'application/json',
         }
+        if session_id:
+            headers[SESSION_HEADER] = session_id
         url = f'{self._base_url}/v1/messages'
 
         try:
@@ -197,6 +206,11 @@ class AnthropicProvider(LLMProvider):
                 )
                 return
 
+        if prompt_tokens is not None:
+            # Anthropic's `input_tokens` leaves out what was read from or
+            # written to the cache; IRIS counts the whole prompt (context
+            # size, daily budgets), as OpenAI reports it.
+            prompt_tokens += (cache_read_tokens or 0) + (cache_creation_tokens or 0)
         yield MessageEnd(
             stop_reason=stop_reason,
             prompt_tokens=prompt_tokens,
@@ -214,19 +228,34 @@ class AnthropicProvider(LLMProvider):
         messages: list[ChatMessage],
         tools: list[ToolSpec],
         max_tokens: int,
+        cache: bool = False,
     ) -> dict[str, Any]:
+        """With `cache`, the request carries prompt-cache breakpoints
+        (see `prompt_cache`): one on the system prompt, which covers the
+        tools sent before it, and up to two on the messages."""
+        wire_system: str | list[dict[str, Any]] = system
+        wire_messages = [_serialize_message(m) for m in messages]
+        if cache:
+            if system:
+                wire_system = [{'type': 'text', 'text': system,
+                                'cache_control': dict(CACHE_CONTROL)}]
+            marks = prompt_cache_breakpoints(
+                [(m.role, prompt_cache_markable(m.content or [])) for m in messages])
+            for index in marks:
+                wire_messages[index] = _serialize_message(messages[index], mark=True)
         return {
             'model': model,
-            'system': system,
-            'messages': [_serialize_message(m) for m in messages],
+            'system': wire_system,
+            'messages': wire_messages,
             'tools': [_serialize_tool(t) for t in tools],
             'max_tokens': max_tokens,
             'stream': True,
         }
 
 
-def _serialize_message(m: ChatMessage) -> dict[str, Any]:
-    """Convert our internal message shape to Anthropic's wire format.
+def _serialize_message(m: ChatMessage, mark: bool = False) -> dict[str, Any]:
+    """Convert our internal message shape to Anthropic's wire format,
+    with a cache breakpoint on its last block when `mark` is set.
 
     Our loop persists tool results as `role='tool'` (matches OpenAI's
     convention and keeps the classifier's read/write bookkeeping
@@ -243,7 +272,10 @@ def _serialize_message(m: ChatMessage) -> dict[str, Any]:
     needed on the way out.
     """
     role = 'user' if m.role == 'tool' else m.role
-    return {'role': role, 'content': m.content}
+    content = m.content
+    if mark:
+        content = prompt_cache_mark_blocks(m.content or []) or m.content
+    return {'role': role, 'content': content}
 
 
 def _serialize_tool(t: ToolSpec) -> dict[str, Any]:

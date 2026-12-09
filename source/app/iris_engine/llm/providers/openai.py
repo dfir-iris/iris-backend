@@ -29,6 +29,10 @@ from typing import Any, Iterator
 
 import requests
 
+from app.iris_engine.llm.prompt_cache import CACHE_CONTROL
+from app.iris_engine.llm.prompt_cache import SESSION_HEADER
+from app.iris_engine.llm.prompt_cache import prompt_cache_breakpoints
+from app.iris_engine.llm.prompt_cache import prompt_cache_markers_wanted
 from app.iris_engine.llm.providers.base import (
     ChatMessage,
     Error,
@@ -75,12 +79,17 @@ class OpenAIProvider(LLMProvider):
         messages: list[ChatMessage],
         tools: list[ToolSpec],
         max_tokens: int = 4096,
+        session_id: str | None = None,
     ) -> Iterator[LLMEvent]:
-        body = self._build_body(model, system, messages, tools, max_tokens)
+        body = self._build_body(
+            model, system, messages, tools, max_tokens,
+            cache_markers=session_id is not None and prompt_cache_markers_wanted(model))
         headers = {
             'Authorization': f'Bearer {self._api_key}',
             'content-type': 'application/json',
         }
+        if session_id:
+            headers[SESSION_HEADER] = session_id
         url = f'{self._base_url}/v1/chat/completions'
 
         try:
@@ -111,6 +120,7 @@ class OpenAIProvider(LLMProvider):
         prompt_tokens: int | None = None
         completion_tokens: int | None = None
         cache_read_tokens: int | None = None
+        cache_creation_tokens: int | None = None
 
         for chunk in _iter_openai_chunks(resp):
             usage = chunk.get('usage')
@@ -119,11 +129,13 @@ class OpenAIProvider(LLMProvider):
                 completion_tokens = usage.get('completion_tokens')
                 # Cache hits (`prompt_tokens_details.cached_tokens`) —
                 # emitted on models with automatic prompt caching. OpenAI
-                # has no cache-write concept, so `cache_creation_tokens`
-                # stays None here.
+                # has no cache-write concept; gateways serving Claude
+                # (LiteLLM) pass Anthropic's write counter on as is.
                 details = usage.get('prompt_tokens_details') or {}
                 if details.get('cached_tokens') is not None:
                     cache_read_tokens = details['cached_tokens']
+                if usage.get('cache_creation_input_tokens') is not None:
+                    cache_creation_tokens = usage['cache_creation_input_tokens']
                 # `usage` typically appears in the final chunk with
                 # `choices: []`; safe to continue processing this frame.
 
@@ -183,6 +195,7 @@ class OpenAIProvider(LLMProvider):
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             cache_read_tokens=cache_read_tokens,
+            cache_creation_tokens=cache_creation_tokens,
         )
 
     # -----------------------------------------------------------------
@@ -194,11 +207,14 @@ class OpenAIProvider(LLMProvider):
         messages: list[ChatMessage],
         tools: list[ToolSpec],
         max_tokens: int,
+        cache_markers: bool = False,
     ) -> dict[str, Any]:
         wire_messages: list[dict[str, Any]] = [
             {'role': 'system', 'content': system}]
         for m in messages:
             wire_messages.extend(_ours_to_openai_messages(m))
+        if cache_markers:
+            wire_messages = _with_cache_markers(wire_messages)
         body: dict[str, Any] = {
             'model': model,
             'messages': wire_messages,
@@ -212,6 +228,40 @@ class OpenAIProvider(LLMProvider):
             body['tools'] = [_serialize_tool(t) for t in tools]
             body['tool_choice'] = 'auto'
         return body
+
+
+def _with_cache_markers(wire: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Claude's prompt-cache breakpoints (see `prompt_cache`) in the
+    OpenAI wire format gateways such as LiteLLM pass on to Anthropic: on
+    the system message and the user / tool messages the breakpoints pick,
+    whose text becomes a content part carrying `cache_control`."""
+    marked = [_cache_marked(m) for m in wire]
+    out = list(wire)
+    if wire and wire[0].get('role') == 'system' and marked[0] is not None:
+        out[0] = marked[0]
+    for index in prompt_cache_breakpoints(
+            [(m.get('role'), marked[i] is not None) for i, m in enumerate(wire)]):
+        out[index] = marked[index]
+    return out
+
+
+def _cache_marked(message: dict[str, Any]) -> dict[str, Any] | None:
+    """`message` with a breakpoint on its last non-empty text, or None
+    when it has no text to carry one."""
+    content = message.get('content')
+    if isinstance(content, str):
+        if not content:
+            return None
+        return {**message, 'content': [
+            {'type': 'text', 'text': content, 'cache_control': dict(CACHE_CONTROL)}]}
+    if isinstance(content, list):
+        for i in range(len(content) - 1, -1, -1):
+            part = content[i]
+            if part.get('type') == 'text' and part.get('text'):
+                parts = list(content)
+                parts[i] = {**part, 'cache_control': dict(CACHE_CONTROL)}
+                return {**message, 'content': parts}
+    return None
 
 
 def _serialize_tool(t: ToolSpec) -> dict[str, Any]:
