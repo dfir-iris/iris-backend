@@ -258,6 +258,7 @@ class AlertsOperations:
             'iocs': alert_iocs,
             'resolution_status': request.args.get('alert_resolution_id', type=int),
             'source_reference': request.args.get('source_reference'),
+            'alert_source_ref': request.args.get('alert_source_ref'),
             'custom_conditions': request.args.get('custom_conditions'),
             'user_identifier_filter': user_identifier_filter,
             'page': request.args.get('page', 1, type=int),
@@ -538,6 +539,7 @@ _ALERT_LIST_SORT_PARAMS = [
      'Column to sort by: ' + ', '.join(ALERT_SORT_COLUMNS) + " (default 'event_time')"),
     ('sort', 'string', "Sort direction: 'asc' or 'desc' (default 'asc')"),
     ('query', 'string', _ALERT_QUERY_PARAM_DESCRIPTION),
+    ('alert_source_ref', 'string', 'Exact, case-sensitive match for the alert source reference'),
     ('observables', 'string',
      "'full' (default) lists every asset and IOC of each alert; 'summary' "
      'only the first ten of each, with their totals in `assets_count` and '

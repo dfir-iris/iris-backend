@@ -167,7 +167,8 @@ def alerts_list_route() -> Response:
             request.args.get('sort', 'desc', type=str),
             user_identifier_filter,
             request.args.get('source_reference'),
-            request.args.get('custom_conditions')
+            request.args.get('custom_conditions'),
+            alert_source_ref=request.args.get('alert_source_ref'),
         )
 
     except Exception as e:
