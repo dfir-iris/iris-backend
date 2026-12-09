@@ -209,6 +209,42 @@ class TestsRestAlerts(TestCase):
         response = self._subject.get('/api/v2/alerts', query_parameters={'alert_title': alert_title}).json()
         self.assertEqual(1, response['total'])
 
+    def test_alert_source_ref_matches_the_full_reference_for_each_listing(self):
+        for title, source, reference in (
+            ('match', 'monitor', 'INC_42'),
+            ('longer reference', 'monitor', 'INC_420'),
+            ('similar reference', 'monitor', 'INCX42'),
+            ('other source', 'other', 'INC_42'),
+        ):
+            response = self._subject.create(_ALERTS_URL, {
+                'alert_title': title,
+                'alert_source': source,
+                'alert_source_ref': reference,
+                'alert_severity_id': _SEVERITY_MEDIUM,
+                'alert_status_id': _STATUS_ASSIGNED,
+                'alert_customer_id': IRIS_INITIAL_CUSTOMER_IDENTIFIER,
+            })
+            self.assertEqual(201, response.status_code)
+
+        parameters = {'alert_source': 'monitor', 'alert_source_ref': 'INC_42'}
+        legacy = self._subject.get('/alerts/filter', query_parameters=parameters)
+        flat = self._subject.get(_ALERTS_URL, query_parameters=parameters)
+        grouped = self._subject.get(_GROUPED_ALERTS_URL, query_parameters=parameters)
+
+        for response in (legacy, flat, grouped):
+            self.assertEqual(200, response.status_code)
+
+        self.assertEqual(['match'], [alert['alert_title'] for alert in legacy.json()['data']['alerts']])
+        self.assertEqual(['match'], [alert['alert_title'] for alert in flat.json()['data']])
+        self.assertEqual(['match'], [unit['alert']['alert_title'] for unit in grouped.json()['data']])
+
+        partial = self._subject.get(_ALERTS_URL, query_parameters={
+            'alert_source': 'monitor', 'source_reference': 'INC_42',
+        })
+        self.assertEqual(200, partial.status_code)
+        self.assertCountEqual(['match', 'longer reference', 'similar reference'],
+                              [alert['alert_title'] for alert in partial.json()['data']])
+
     def test_get_alerts_should_return_field_data(self):
         response = self._subject.get('/api/v2/alerts').json()
         self.assertEqual([], response['data'])

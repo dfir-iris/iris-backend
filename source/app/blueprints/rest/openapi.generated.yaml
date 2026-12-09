@@ -1837,6 +1837,12 @@ paths:
           \ (or `-`), parentheses, quoted phrases, ranges `[a TO b]` / `{a TO b}` and `*` / `?` wildcards.\
           \ A bare term searches title, description, source, reference, tags and note. GET /alerts/search-schema\
           \ lists every alias. A malformed expression returns 400 with the character offset in `data.position`."
+      - name: alert_source_ref
+        in: query
+        required: false
+        schema:
+          type: string
+        description: Exact, case-sensitive match for the alert source reference
       - name: observables
         in: query
         required: false
@@ -2575,6 +2581,12 @@ paths:
           \ (or `-`), parentheses, quoted phrases, ranges `[a TO b]` / `{a TO b}` and `*` / `?` wildcards.\
           \ A bare term searches title, description, source, reference, tags and note. GET /alerts/search-schema\
           \ lists every alias. A malformed expression returns 400 with the character offset in `data.position`."
+      - name: alert_source_ref
+        in: query
+        required: false
+        schema:
+          type: string
+        description: Exact, case-sensitive match for the alert source reference
       - name: observables
         in: query
         required: false
