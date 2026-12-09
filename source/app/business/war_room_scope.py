@@ -801,7 +801,8 @@ def war_room_scope_list_iocs(readable_case_ids, search=None, case_id=None, page=
     `room_iocs`, under the same indicator keys, and `room_total` is their
     number. Without a case filter they are indicators like the others
     (paginated, counted in `total`); with one, only those sharing an
-    indicator with the listed IOCs are returned."""
+    indicator with the listed IOCs are returned. A page then also carries
+    `group_keys`, its indicators in order."""
     search = _parse_search(search)
     case_filter = _parse_optional_int_arg(case_id, 'case_id')
     pagination = _parse_pagination(page, per_page)
@@ -858,6 +859,8 @@ def war_room_scope_list_iocs(readable_case_ids, search=None, case_id=None, page=
         room_rows = sorted(room_rows[:per_page], key=lambda row: rank.get(_ioc_key(row.ioc_value), len(rank)))
         result['room_iocs'] = [_serialize_room_ioc(row) for row in room_rows]
         result['room_total'] = war_room_scope_db_room_ioc_count(war_room_id, search=search)
+        # The page order, for a client merging the room IOCs with the others.
+        result['group_keys'] = [f'ioc:{key}' for key in keys]
     return result
 
 

@@ -949,6 +949,7 @@ class TestRoomIocListing(_DbPatches):
         self.assertEqual(self.room.call_args.kwargs['keys'], ['b.com', 'a.com'])
         self.assertEqual([row['room_ioc_id'] for row in result['room_iocs']], [2, 1])
         self.assertEqual(result['room_iocs'][1]['group_key'], 'ioc:a.com')
+        self.assertEqual(result['group_keys'], ['ioc:b.com', 'ioc:a.com'])
         self.assertEqual((result['total'], result['room_total'], result['data']), (3, 2, []))
 
     def test_case_filter_keeps_only_the_room_iocs_of_the_listed_indicators(self):
