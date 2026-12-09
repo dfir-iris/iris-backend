@@ -17,8 +17,8 @@
 #  Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 """War-room scope: assets / IOCs of the attached cases, push to cases,
-bulk flags and statuses, Assets Manager assets attached to the room, staging area and
-IOC export.
+bulk flags and statuses, Assets Manager assets attached to the room, IOCs
+held by the room itself, staging area and IOC export.
 
 Authorization lives here: every route checks war-room access first, then
 computes the attached cases the caller can read (`read_only|full_access`)
@@ -36,7 +36,9 @@ from flask import send_file
 
 from app.blueprints.access_controls import ac_api_requires
 from app.blueprints.access_controls import ac_api_requires_vulnerabilities
+from app.blueprints.access_controls import ac_api_return_access_denied
 from app.blueprints.access_controls import ac_current_user_can_read_vulnerabilities
+from app.blueprints.access_controls import ac_current_user_has_customer_access
 from app.blueprints.access_controls import ac_current_user_has_permission
 from app.blueprints.access_controls import ac_current_user_permissions_mask
 from app.blueprints.access_controls import ac_fast_check_current_user_has_cases_access
@@ -51,6 +53,8 @@ from app.blueprints.rest.v2.war_rooms.access import require_war_room_read
 from app.blueprints.rest.v2.war_rooms.access import require_war_room_write
 from app.business.managed_assets import managed_assets_viewer_scope
 from app.business.war_room_managed_assets import war_room_managed_assets_attach
+from app.business.war_room_managed_assets import war_room_managed_assets_create
+from app.business.war_room_managed_assets import war_room_managed_assets_customer_counts
 from app.business.war_room_managed_assets import war_room_managed_assets_detach
 from app.business.war_room_managed_assets import war_room_managed_assets_list
 from app.business.war_room_managed_assets import war_room_managed_assets_update
@@ -60,18 +64,22 @@ from app.business.war_room_scope import war_room_scope_bulk_flag
 from app.business.war_room_scope import war_room_scope_bulk_status
 from app.business.war_room_scope import war_room_scope_create_asset
 from app.business.war_room_scope import war_room_scope_create_ioc
+from app.business.war_room_scope import war_room_scope_create_room_ioc
+from app.business.war_room_scope import war_room_scope_delete_room_ioc
 from app.business.war_room_scope import war_room_scope_export_iocs
 from app.business.war_room_scope import war_room_scope_list_assets
 from app.business.war_room_scope import war_room_scope_list_customers
 from app.business.war_room_scope import war_room_scope_list_iocs
 from app.business.war_room_scope import war_room_scope_push_assets
 from app.business.war_room_scope import war_room_scope_push_iocs
+from app.business.war_room_scope import war_room_scope_push_room_iocs
 from app.business.war_room_scope import war_room_scope_serialize_staged
 from app.business.war_room_scope import war_room_scope_staged_create
 from app.business.war_room_scope import war_room_scope_staged_delete
 from app.business.war_room_scope import war_room_scope_staged_list
 from app.business.war_room_scope import war_room_scope_staged_push
 from app.business.war_room_scope import war_room_scope_staged_update
+from app.business.war_room_scope import war_room_scope_update_room_ioc
 from app.models.authorization import CaseAccessLevel
 from app.models.authorization import Permissions
 from app.models.errors import BusinessProcessingError
@@ -156,14 +164,21 @@ def list_scope_assets(war_room_id):
 @war_rooms_scope_blueprint.get('/customers')
 @ac_api_requires()
 @api_doc(tags=['WarRoomScope'],
-         summary='List the customers of the attached cases the caller can read, with their cases and totals')
+         summary='List the customers of the attached cases the caller can read, with their cases and totals. '
+                 'With asset_manager_read, also the customers of the Assets Manager assets attached to the '
+                 'war room, with their number (registry_assets)')
 def list_scope_customers(war_room_id):
     err = require_war_room_read(war_room_id)
     if err is not None:
         return err
+    readable = _readable_case_ids(war_room_id)
+    registry_counts = None
+    if ac_current_user_has_permission(Permissions.asset_manager_read):
+        registry_counts = war_room_managed_assets_customer_counts(war_room_id, _registry_scope(), readable)
     result = war_room_scope_list_customers(
-        _readable_case_ids(war_room_id),
+        readable,
         include_vulnerabilities=ac_current_user_can_read_vulnerabilities(),
+        registry_counts=registry_counts,
     )
     return response_api_success(result)
 
@@ -192,12 +207,16 @@ def list_scope_vulnerabilities(war_room_id):
 
 @war_rooms_scope_blueprint.get('/iocs')
 @ac_api_requires()
-@api_doc(tags=['WarRoomScope'], summary='List the IOCs of the attached cases the caller can read',
+@api_doc(tags=['WarRoomScope'],
+         summary='List the IOCs of the attached cases the caller can read and, in room_iocs, the IOCs the '
+                 'war room holds itself',
          query_params=[('q', 'string', 'Substring of the value, description or tags'),
-                       ('case_id', 'integer', 'Only the IOCs of this attached case'),
+                       ('case_id', 'integer',
+                        'Only the IOCs of this attached case (and the room IOCs with the same indicators)'),
                        ('page', 'integer',
                         'Page number (1-based) over the distinct indicators. When set, the response also '
-                        'carries total, page, per_page and case_totals; without it, the list is capped'),
+                        'carries total, page, per_page, case_totals and room_total; without it, the list is '
+                        'capped'),
                        ('per_page', 'integer', 'Indicators per page (default 100, max 500), with page'),
                        ('sort', 'string', 'value (default) or spread (seen in the most cases first), with page')])
 def list_scope_iocs(war_room_id):
@@ -212,6 +231,7 @@ def list_scope_iocs(war_room_id):
             page=request.args.get('page'),
             per_page=request.args.get('per_page'),
             sort=request.args.get('sort'),
+            war_room_id=war_room_id,
         )
     except BusinessProcessingError as e:
         return response_api_error(e.get_message())
@@ -220,7 +240,9 @@ def list_scope_iocs(war_room_id):
 
 @war_rooms_scope_blueprint.get('/iocs/export')
 @ac_api_requires()
-@api_doc(tags=['WarRoomScope'], summary='Export the IOCs of the readable attached cases as a blocklist (txt, csv, stix)')
+@api_doc(tags=['WarRoomScope'],
+         summary='Export the IOCs of the readable attached cases and of the war room itself as a blocklist '
+                 '(txt, csv, stix)')
 def export_scope_iocs(war_room_id):
     err = require_war_room_read(war_room_id)
     if err is not None:
@@ -229,7 +251,7 @@ def export_scope_iocs(war_room_id):
     include_red = (request.args.get('include_red') or '').strip().lower() in ('1', 'true')
     try:
         content, mimetype, extension = war_room_scope_export_iocs(
-            _readable_case_ids(war_room_id), export_format, include_red=include_red,
+            _readable_case_ids(war_room_id), export_format, include_red=include_red, war_room_id=war_room_id,
         )
     except BusinessProcessingError as e:
         return response_api_error(e.get_message())
@@ -328,6 +350,85 @@ def push_scope_iocs(war_room_id):
     return response_api_success(result)
 
 
+# ---------------------------------------------------------------------------
+# IOCs held by the war room itself
+# ---------------------------------------------------------------------------
+
+@war_rooms_scope_blueprint.post('/room-iocs')
+@ac_api_requires()
+@api_doc(tags=['WarRoomScope'],
+         summary='Add an IOC to the war room itself, without any case (201, or 200 with status=exists when the '
+                 'room already holds this indicator)')
+def create_scope_room_ioc(war_room_id):
+    err = require_war_room_write(war_room_id)
+    if err is not None:
+        return err
+    raw = _json_body()
+    if raw is None:
+        return response_api_error('Invalid request')
+    try:
+        result = war_room_scope_create_room_ioc(war_room_id, iris_current_user.id, raw.get('ioc'))
+    except BusinessProcessingError as e:
+        return response_api_error(e.get_message())
+    if result['status'] == 'created':
+        return response_api_created(result)
+    return response_api_success(result)
+
+
+@war_rooms_scope_blueprint.patch('/room-iocs/<int:room_ioc_id>')
+@ac_api_requires()
+@api_doc(tags=['WarRoomScope'],
+         summary='Edit an IOC of the war room (value, type, TLP, description, tags); absent fields are kept')
+def update_scope_room_ioc(war_room_id, room_ioc_id):
+    err = require_war_room_write(war_room_id)
+    if err is not None:
+        return err
+    raw = _json_body()
+    if raw is None:
+        return response_api_error('Invalid request')
+    try:
+        result = war_room_scope_update_room_ioc(war_room_id, iris_current_user.id, room_ioc_id, raw.get('ioc'))
+    except ObjectNotFoundError:
+        return response_api_not_found()
+    except BusinessProcessingError as e:
+        return response_api_error(e.get_message())
+    return response_api_success(result)
+
+
+@war_rooms_scope_blueprint.delete('/room-iocs/<int:room_ioc_id>')
+@ac_api_requires()
+@api_doc(response_shape='deleted', tags=['WarRoomScope'],
+         summary='Remove an IOC from the war room (the copies pushed to cases are kept)')
+def delete_scope_room_ioc(war_room_id, room_ioc_id):
+    err = require_war_room_write(war_room_id)
+    if err is not None:
+        return err
+    try:
+        war_room_scope_delete_room_ioc(war_room_id, room_ioc_id)
+    except ObjectNotFoundError:
+        return response_api_not_found()
+    return response_api_deleted()
+
+
+@war_rooms_scope_blueprint.post('/room-iocs/push')
+@ac_api_requires()
+@api_doc(tags=['WarRoomScope'], summary='Copy IOCs of the war room into attached cases (the room keeps them)')
+def push_scope_room_iocs(war_room_id):
+    err = require_war_room_write(war_room_id)
+    if err is not None:
+        return err
+    raw = _json_body()
+    if raw is None:
+        return response_api_error('Invalid request')
+    writable = _writable_case_ids(_readable_case_ids(war_room_id))
+    try:
+        result = war_room_scope_push_room_iocs(war_room_id, iris_current_user, raw.get('room_ioc_ids'),
+                                               raw.get('case_ids'), writable)
+    except BusinessProcessingError as e:
+        return response_api_error(e.get_message())
+    return response_api_success(result)
+
+
 @war_rooms_scope_blueprint.post('/assets/flags')
 @ac_api_requires()
 @api_doc(tags=['WarRoomScope'],
@@ -418,6 +519,37 @@ def attach_scope_registry_assets(war_room_id):
                                                 ac_current_user_can_read_vulnerabilities())
     except BusinessProcessingError as e:
         return response_api_error(e.get_message())
+    return response_api_success(result)
+
+
+@war_rooms_scope_blueprint.post('/registry-assets/create')
+@ac_api_requires(Permissions.asset_manager_write)
+@api_doc(response_shape='created', tags=['WarRoomScope'],
+         summary='Create an Assets Manager asset for a customer (customer_id) and attach it to the war room, '
+                 'without any case; an asset the customer already has with this name and type is attached '
+                 'instead')
+def create_scope_registry_asset(war_room_id):
+    err = require_war_room_write(war_room_id)
+    if err is not None:
+        return err
+    raw = _json_body()
+    if raw is None:
+        return response_api_error('Invalid request')
+    customer_id = raw.get('customer_id')
+    if not isinstance(customer_id, int) or isinstance(customer_id, bool):
+        return response_api_error('customer_id must be an integer')
+    # Membership before anything else, like the registry's own create: a
+    # caller outside the customer gets a flat refusal.
+    if not ac_current_user_has_permission(Permissions.asset_manager_read) or \
+            not ac_current_user_has_customer_access(customer_id):
+        return ac_api_return_access_denied()
+    try:
+        result = war_room_managed_assets_create(war_room_id, raw, iris_current_user, _registry_scope(),
+                                                _readable_case_ids(war_room_id))
+    except BusinessProcessingError as e:
+        return response_api_error(e.get_message(), data=e.get_data())
+    if result['asset'] == 'created' or result['attachment'] == 'created':
+        return response_api_created(result)
     return response_api_success(result)
 
 

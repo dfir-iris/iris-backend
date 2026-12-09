@@ -18488,7 +18488,9 @@ paths:
   /api/v2/war-rooms/{war_room_id}/scope/customers:
     get:
       operationId: list_scope_customers_get
-      summary: List the customers of the attached cases the caller can read, with their cases and totals
+      summary: List the customers of the attached cases the caller can read, with their cases and totals.
+        With asset_manager_read, also the customers of the Assets Manager assets attached to the war room,
+        with their number (registry_assets)
       tags:
       - WarRoomScope
       security:
@@ -18511,7 +18513,8 @@ paths:
   /api/v2/war-rooms/{war_room_id}/scope/iocs:
     get:
       operationId: list_scope_iocs_get
-      summary: List the IOCs of the attached cases the caller can read
+      summary: List the IOCs of the attached cases the caller can read and, in room_iocs, the IOCs the
+        war room holds itself
       tags:
       - WarRoomScope
       security:
@@ -18533,14 +18536,14 @@ paths:
         required: false
         schema:
           type: integer
-        description: Only the IOCs of this attached case
+        description: Only the IOCs of this attached case (and the room IOCs with the same indicators)
       - name: page
         in: query
         required: false
         schema:
           type: integer
         description: Page number (1-based) over the distinct indicators. When set, the response also carries
-          total, page, per_page and case_totals; without it, the list is capped
+          total, page, per_page, case_totals and room_total; without it, the list is capped
       - name: per_page
         in: query
         required: false
@@ -18587,7 +18590,8 @@ paths:
   /api/v2/war-rooms/{war_room_id}/scope/iocs/export:
     get:
       operationId: export_scope_iocs_get
-      summary: Export the IOCs of the readable attached cases as a blocklist (txt, csv, stix)
+      summary: Export the IOCs of the readable attached cases and of the war room itself as a blocklist
+        (txt, csv, stix)
       tags:
       - WarRoomScope
       security:
@@ -18719,6 +18723,132 @@ paths:
         schema:
           type: integer
       - name: attachment_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Success
+        '400':
+          $ref: '#/components/responses/ApiError'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v2/war-rooms/{war_room_id}/scope/registry-assets/create:
+    post:
+      operationId: create_scope_registry_asset_post
+      summary: Create an Assets Manager asset for a customer (customer_id) and attach it to the war room,
+        without any case; an asset the customer already has with this name and type is attached instead
+      tags:
+      - WarRoomScope
+      security:
+      - ApiKey: []
+      parameters:
+      - name: war_room_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Success
+        '400':
+          $ref: '#/components/responses/ApiError'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v2/war-rooms/{war_room_id}/scope/room-iocs:
+    post:
+      operationId: create_scope_room_ioc_post
+      summary: Add an IOC to the war room itself, without any case (201, or 200 with status=exists when
+        the room already holds this indicator)
+      tags:
+      - WarRoomScope
+      security:
+      - ApiKey: []
+      parameters:
+      - name: war_room_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Success
+        '400':
+          $ref: '#/components/responses/ApiError'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v2/war-rooms/{war_room_id}/scope/room-iocs/{room_ioc_id}:
+    delete:
+      operationId: delete_scope_room_ioc_delete
+      summary: Remove an IOC from the war room (the copies pushed to cases are kept)
+      tags:
+      - WarRoomScope
+      security:
+      - ApiKey: []
+      parameters:
+      - name: war_room_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: room_ioc_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      responses:
+        '204':
+          $ref: '#/components/responses/Deleted'
+        '400':
+          $ref: '#/components/responses/ApiError'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      operationId: update_scope_room_ioc_patch
+      summary: Edit an IOC of the war room (value, type, TLP, description, tags); absent fields are kept
+      tags:
+      - WarRoomScope
+      security:
+      - ApiKey: []
+      parameters:
+      - name: war_room_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: room_ioc_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Success
+        '400':
+          $ref: '#/components/responses/ApiError'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v2/war-rooms/{war_room_id}/scope/room-iocs/push:
+    post:
+      operationId: push_scope_room_iocs_post
+      summary: Copy IOCs of the war room into attached cases (the room keeps them)
+      tags:
+      - WarRoomScope
+      security:
+      - ApiKey: []
+      parameters:
+      - name: war_room_id
         in: path
         required: true
         schema:
@@ -25944,7 +26074,8 @@ paths:
     post:
       operationId: mcp_tool_iris_war_room_scope_iocs_list
       summary: 'List the IOCs of the cases attached to the war room (only the cases you can read), one
-        page of distinct indicators at a time, each with the cases it is seen in. Filters: q (substring
+        page of distinct indicators at a time, each with the cases it is seen in. The IOCs the war room
+        holds itself, without any case, come in room_iocs under the same indicators. Filters: q (substring
         of the value, description or tags), case_id. sort=spread puts the indicators seen in the most
         cases first.'
       tags:

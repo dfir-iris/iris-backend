@@ -906,7 +906,8 @@ class TestPaginatedIocs(_DbPatches):
         self.iocs.return_value = [_full_ioc_row(1, 'a.com', 1), _full_ioc_row(2, 'B.com', 1),
                                   _full_ioc_row(3, ' b.com', 2)]
         result = scope.war_room_scope_list_iocs([1, 2], page='2', per_page='2', sort='spread')
-        self.assertEqual(self.keys.call_args.kwargs, {'search': None, 'offset': 2, 'limit': 2, 'sort': 'spread'})
+        self.assertEqual(self.keys.call_args.kwargs, {'search': None, 'offset': 2, 'limit': 2, 'sort': 'spread',
+                                                      'war_room_id': None})
         self.assertEqual(self.iocs.call_args.kwargs['keys'], ['b.com', 'a.com'])
         self.assertEqual([row['ioc_id'] for row in result['data']], [2, 3, 1])
         self.assertEqual(result['total'], 42)
@@ -917,3 +918,200 @@ class TestPaginatedIocs(_DbPatches):
         result = scope.war_room_scope_list_iocs([1], page='9')
         self.assertEqual(result['data'], [])
         self.iocs.assert_not_called()
+
+
+def _room_ioc_row(room_ioc_id, value, tlp_name='amber', type_id=1):
+    return SimpleNamespace(id=room_ioc_id, ioc_value=value, ioc_type_id=type_id, ioc_type_name='domain',
+                           ioc_tlp_id=None, tlp_name=tlp_name, ioc_description=None, ioc_tags=None,
+                           created_at=None, updated_at=None, created_by_name='Ana')
+
+
+class TestRoomIocListing(_DbPatches):
+    """IOCs held by the war room itself, listed with those of the cases."""
+
+    def setUp(self):
+        super().setUp()
+        self.iocs = patch(f'{_BIZ}.war_room_scope_db_iocs', return_value=[]).start()
+        self.keys = patch(f'{_BIZ}.war_room_scope_db_ioc_keys_page').start()
+        self.count = patch(f'{_BIZ}.war_room_scope_db_ioc_keys_count', return_value=3).start()
+        self.case_counts = patch(f'{_BIZ}.war_room_scope_db_ioc_case_counts', return_value=[]).start()
+        self.room = patch(f'{_BIZ}.war_room_scope_db_room_iocs', return_value=[]).start()
+        self.room_count = patch(f'{_BIZ}.war_room_scope_db_room_ioc_count', return_value=2).start()
+        self.addCleanup(patch.stopall)
+
+    def test_room_iocs_are_listed_without_any_attached_case(self):
+        self.keys.return_value = [SimpleNamespace(key='b.com', case_count=0),
+                                  SimpleNamespace(key='a.com', case_count=0)]
+        self.room.return_value = [_room_ioc_row(1, 'a.com'), _room_ioc_row(2, 'B.com')]
+        result = scope.war_room_scope_list_iocs([], page='1', war_room_id=9)
+        self.assertEqual(self.keys.call_args.kwargs['war_room_id'], 9)
+        self.assertEqual(self.count.call_args.kwargs['war_room_id'], 9)
+        self.assertEqual(self.room.call_args.kwargs['keys'], ['b.com', 'a.com'])
+        self.assertEqual([row['room_ioc_id'] for row in result['room_iocs']], [2, 1])
+        self.assertEqual(result['room_iocs'][1]['group_key'], 'ioc:a.com')
+        self.assertEqual(result['group_keys'], ['ioc:b.com', 'ioc:a.com'])
+        self.assertEqual((result['total'], result['room_total'], result['data']), (3, 2, []))
+
+    def test_case_filter_keeps_only_the_room_iocs_of_the_listed_indicators(self):
+        self.keys.return_value = [SimpleNamespace(key='a.com', case_count=1)]
+        scope.war_room_scope_list_iocs([1, 2], case_id='2', page='1', war_room_id=9)
+        self.assertIsNone(self.keys.call_args.kwargs['war_room_id'])
+        self.assertEqual(self.room.call_args.kwargs['keys'], ['a.com'])
+
+    def test_unpaginated_listing_returns_every_room_ioc(self):
+        self.room.return_value = [_room_ioc_row(1, 'a.com')]
+        result = scope.war_room_scope_list_iocs([1], war_room_id=9)
+        self.assertIsNone(self.room.call_args.kwargs['keys'])
+        self.assertEqual(len(result['room_iocs']), 1)
+        self.assertFalse(result['truncated'])
+
+    def test_listing_without_the_room_is_unchanged(self):
+        result = scope.war_room_scope_list_iocs([1], page='1')
+        self.room.assert_not_called()
+        self.assertNotIn('room_iocs', result)
+
+
+class TestRoomIocWrites(_DbPatches):
+    """Adding, editing, removing and pushing the IOCs of the room: no case, no staging."""
+
+    def setUp(self):
+        super().setUp()
+        self.find = patch(f'{_BIZ}.war_room_scope_db_find_room_ioc', return_value=None).start()
+        self.room_count = patch(f'{_BIZ}.war_room_scope_db_room_ioc_count', return_value=0).start()
+        self.add = patch(f'{_BIZ}.war_room_scope_db_room_ioc_add', return_value=True).start()
+        self.save = patch(f'{_BIZ}.war_room_scope_db_room_ioc_save', return_value=True).start()
+        self.view = patch(f'{_BIZ}.war_room_scope_db_room_iocs',
+                          side_effect=lambda _room, **kw: [_room_ioc_row(kw['ids'][0], 'evil.com')]).start()
+        self.staged = patch(f'{_BIZ}.war_room_scope_db_staged_add').start()
+        self.addCleanup(patch.stopall)
+
+    def test_create_adds_the_ioc_to_the_room_only(self):
+        def _add(room_ioc):
+            room_ioc.id = 5
+            return True
+        self.add.side_effect = _add
+        with patch(f'{_BIZ}._create_ioc_in_case') as in_case:
+            result = scope.war_room_scope_create_room_ioc(
+                9, 7, {'ioc_value': ' evil.com ', 'ioc_type_id': 1, 'ioc_tags': ['a', 'b'], 'case_id': 3})
+        room_ioc = self.add.call_args.args[0]
+        self.assertEqual((room_ioc.war_room_id, room_ioc.ioc_value, room_ioc.ioc_tags, room_ioc.created_by_id),
+                         (9, 'evil.com', 'a,b', 7))
+        self.assertEqual((result['status'], result['room_ioc']['room_ioc_id']), ('created', 5))
+        in_case.assert_not_called()
+        self.staged.assert_not_called()
+        self.mocks['track'].assert_called_once()
+
+    def test_create_returns_the_ioc_the_room_already_holds(self):
+        self.find.return_value = 4
+        result = scope.war_room_scope_create_room_ioc(9, 7, {'ioc_value': 'EVIL.com', 'ioc_type_id': 1})
+        self.assertEqual((result['status'], result['room_ioc']['room_ioc_id']), ('exists', 4))
+        self.add.assert_not_called()
+
+    def test_create_reports_a_concurrent_add_as_existing(self):
+        self.add.return_value = False
+        self.find.side_effect = [None, 6]
+        result = scope.war_room_scope_create_room_ioc(9, 7, {'ioc_value': 'evil.com', 'ioc_type_id': 1})
+        self.assertEqual((result['status'], result['room_ioc']['room_ioc_id']), ('exists', 6))
+
+    def test_create_validates_and_caps(self):
+        with self.assertRaises(BusinessProcessingError):
+            scope.war_room_scope_create_room_ioc(9, 7, {'ioc_type_id': 1})
+        self.room_count.return_value = scope.WAR_ROOM_SCOPE_MAX_ROOM_IOCS
+        with self.assertRaises(BusinessProcessingError):
+            scope.war_room_scope_create_room_ioc(9, 7, {'ioc_value': 'x', 'ioc_type_id': 1})
+        self.add.assert_not_called()
+
+    def _stored(self):
+        return SimpleNamespace(id=4, ioc_value='evil.com', ioc_type_id=1, ioc_tlp_id=2, ioc_description='old',
+                               ioc_tags='a', updated_by_id=None, updated_at=None)
+
+    def test_update_merges_the_given_fields(self):
+        stored = self._stored()
+        with patch(f'{_BIZ}.war_room_scope_db_room_ioc_get', return_value=stored):
+            scope.war_room_scope_update_room_ioc(9, 7, 4, {'ioc_value': 'evil2.com', 'ioc_description': None,
+                                                           'ioc_tags': 'b, c', 'unknown': 1})
+        self.assertEqual((stored.ioc_value, stored.ioc_type_id, stored.ioc_tlp_id, stored.ioc_description,
+                          stored.ioc_tags, stored.updated_by_id), ('evil2.com', 1, 2, None, 'b,c', 7))
+        self.assertIsNotNone(stored.updated_at)
+        self.save.assert_called_once()
+
+    def test_update_refuses_the_value_of_another_room_ioc(self):
+        self.find.return_value = 8
+        with patch(f'{_BIZ}.war_room_scope_db_room_ioc_get', return_value=self._stored()):
+            with self.assertRaises(BusinessProcessingError):
+                scope.war_room_scope_update_room_ioc(9, 7, 4, {'ioc_value': 'other.com'})
+        self.save.assert_not_called()
+
+    def test_update_keeps_its_own_value(self):
+        self.find.return_value = 4
+        with patch(f'{_BIZ}.war_room_scope_db_room_ioc_get', return_value=self._stored()):
+            scope.war_room_scope_update_room_ioc(9, 7, 4, {'ioc_value': 'EVIL.com'})
+        self.save.assert_called_once()
+
+    def test_update_and_delete_of_another_room_are_not_found(self):
+        with patch(f'{_BIZ}.war_room_scope_db_room_ioc_get', return_value=None), \
+                patch(f'{_BIZ}.war_room_scope_db_room_ioc_delete') as delete:
+            with self.assertRaises(ObjectNotFoundError):
+                scope.war_room_scope_update_room_ioc(9, 7, 4, {'ioc_value': 'x'})
+            with self.assertRaises(ObjectNotFoundError):
+                scope.war_room_scope_delete_room_ioc(9, 4)
+        delete.assert_not_called()
+
+    def test_delete_removes_and_logs(self):
+        stored = self._stored()
+        with patch(f'{_BIZ}.war_room_scope_db_room_ioc_get', return_value=stored), \
+                patch(f'{_BIZ}.war_room_scope_db_room_ioc_delete') as delete:
+            scope.war_room_scope_delete_room_ioc(9, 4)
+        delete.assert_called_once_with(stored)
+        self.mocks['track'].assert_called_once()
+
+    def test_push_copies_the_room_iocs_to_writable_cases(self):
+        source = SimpleNamespace(id=4, ioc_value='evil.com', ioc_type_id=1, ioc_tlp_id=None, ioc_description='d',
+                                 ioc_tags='')
+        with patch(f'{_BIZ}.war_room_scope_db_room_iocs_by_ids', return_value=[source]) as by_ids, \
+                patch(f'{_BIZ}.war_room_scope_db_find_ioc', return_value=None), \
+                patch(f'{_BIZ}._create_ioc_in_case', return_value=SimpleNamespace(ioc_id=50)) as create:
+            result = scope.war_room_scope_push_room_iocs(9, _USER, [4, 5], [1, 2], [1])
+        by_ids.assert_called_once_with(9, [4, 5])
+        create.assert_called_once_with(1, {'ioc_value': 'evil.com', 'ioc_type_id': 1, 'ioc_description': 'd'})
+        self.assertEqual(result['results'], [
+            {'room_ioc_id': 4, 'case_id': 1, 'status': 'created', 'new_ioc_id': 50},
+            {'room_ioc_id': 4, 'case_id': 2, 'status': 'denied', 'message': scope._DENIED_CASE_MESSAGE},
+            {'room_ioc_id': 5, 'case_id': 1, 'status': 'denied', 'message': scope._SOURCE_NOT_FOUND_MESSAGE},
+            {'room_ioc_id': 5, 'case_id': 2, 'status': 'denied', 'message': scope._SOURCE_NOT_FOUND_MESSAGE},
+        ])
+
+
+class TestRoomCustomersAndExport(_DbPatches):
+
+    def test_customers_count_the_registry_assets_and_list_customers_without_case(self):
+        self.mocks['cases'].side_effect = None
+        self.mocks['cases'].return_value = [_case_row(1, 5, 'Zeta')]
+        with patch(f'{_BIZ}.war_room_scope_db_assets_breakdown', return_value=[]), \
+                patch(f'{_BIZ}.war_room_scope_db_ioc_case_counts', return_value=[]):
+            data = scope.war_room_scope_list_customers([1], registry_counts=[
+                {'customer_id': 5, 'customer_name': 'Zeta', 'assets': 2},
+                {'customer_id': 6, 'customer_name': 'Acme', 'assets': 1}])['data']
+        self.assertEqual([(entry['customer_name'], entry['registry_assets'], len(entry['cases']))
+                          for entry in data], [('Acme', 1, 0), ('Zeta', 2, 1)])
+
+    def test_customers_without_registry_counts_have_no_registry_field(self):
+        with patch(f'{_BIZ}.war_room_scope_db_assets_breakdown', return_value=[]), \
+                patch(f'{_BIZ}.war_room_scope_db_ioc_case_counts', return_value=[]):
+            data = scope.war_room_scope_list_customers([1])['data']
+        self.assertNotIn('registry_assets', data[0])
+
+    def test_export_includes_the_room_iocs(self):
+        with patch(f'{_BIZ}.war_room_scope_db_iocs', return_value=[_ioc_row('a.com')]), \
+                patch(f'{_BIZ}.war_room_scope_db_room_iocs',
+                      return_value=[_room_ioc_row(1, 'a.com'), _room_ioc_row(2, 'room.com')]) as room:
+            content, _, _ = scope.war_room_scope_export_iocs([1], 'csv', war_room_id=9)
+        self.assertEqual(room.call_args.args[0], 9)
+        parsed = {row[0]: row[3] for row in list(csv.reader(io.StringIO(content)))[1:]}
+        self.assertEqual(parsed, {'a.com': 'war room; #1 Case 1', 'room.com': 'war room'})
+
+    def test_export_drops_red_room_iocs(self):
+        with patch(f'{_BIZ}.war_room_scope_db_iocs', return_value=[]), \
+                patch(f'{_BIZ}.war_room_scope_db_room_iocs', return_value=[_room_ioc_row(1, 'r.com', 'red')]):
+            content, _, _ = scope.war_room_scope_export_iocs([], 'txt', war_room_id=9)
+        self.assertEqual(content, '')

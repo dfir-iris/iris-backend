@@ -1039,6 +1039,36 @@ class WarRoomManagedAsset(db.Model):
     added_by_id = Column(BigInteger, ForeignKey('user.id', ondelete='SET NULL'), nullable=True)
 
 
+class WarRoomIoc(db.Model):
+    """IOC held by the war room itself, without any case.
+
+    Listed in the scope IOC table next to the IOCs of the attached cases
+    (same indicator key: trimmed, lower-cased value, whatever the type)
+    and pushed to cases on demand. Kept apart from `ioc`, whose rows are
+    always read as belonging to a case. One row per indicator and room:
+    the unique index hashes the key, as values can be longer than a btree
+    entry allows.
+    """
+    __tablename__ = 'war_room_ioc'
+    __table_args__ = (
+        Index('uq_war_room_ioc_value', 'war_room_id', text('md5(lower(btrim(ioc_value)))'), unique=True),
+    )
+
+    id = Column(BigInteger, primary_key=True)
+    war_room_id = Column(BigInteger,
+                         ForeignKey('war_room.war_room_id', ondelete='CASCADE'),
+                         nullable=False, index=True)
+    ioc_value = Column(Text, nullable=False)
+    ioc_type_id = Column(Integer, ForeignKey('ioc_type.type_id', ondelete='RESTRICT'), nullable=False)
+    ioc_tlp_id = Column(Integer, ForeignKey('tlp.tlp_id', ondelete='SET NULL'), nullable=True)
+    ioc_description = Column(Text, nullable=True)
+    ioc_tags = Column(Text, nullable=True)
+    created_at = Column(DateTime, nullable=False, server_default=text('now()'))
+    created_by_id = Column(BigInteger, ForeignKey('user.id', ondelete='SET NULL'), nullable=True)
+    updated_at = Column(DateTime, nullable=False, server_default=text('now()'))
+    updated_by_id = Column(BigInteger, ForeignKey('user.id', ondelete='SET NULL'), nullable=True)
+
+
 class WarRoomNoteShare(db.Model):
     """Share of a war-room note (or folder subtree) with attached cases.
 
