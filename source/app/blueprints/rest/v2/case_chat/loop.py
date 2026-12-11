@@ -74,6 +74,10 @@ from app.iris_engine.llm.providers.base import (
 )
 from app.iris_engine.llm.attachments import attachments_expand
 from app.iris_engine.llm.attachments import attachments_reference_block
+from app.iris_engine.llm.prompt_cache import PromptPrefix
+from app.iris_engine.llm.prompt_cache import prompt_cache_note_request
+from app.iris_engine.llm.prompt_cache import prompt_cache_note_run_end
+from app.iris_engine.llm.prompt_cache import prompt_cache_note_usage
 from app.iris_engine.llm.redaction import redact_content_blocks
 from app.iris_engine.llm.system_prompt import system_prompt
 from app.iris_engine.utils.tracker import track_activity
@@ -136,6 +140,13 @@ def run_one_iteration(
         except Exception:
             logger.exception('chatbot: failed to release run of conversation %s',
                              conversation.id)
+        prompt_cache_note_run_end(_session_id(conversation))
+
+
+def _session_id(conversation: CaseChatConversation) -> str:
+    """Names the conversation to the provider (`x-session-id`) and keys
+    the prompt-cache watch: every request of a conversation shares it."""
+    return f'iris-chat-{conversation.id}'
 
 
 def absorb_user_texts(
@@ -468,9 +479,9 @@ class _TurnResult:
 def _load_history(
     conversation: CaseChatConversation, cfg: ChatbotConfig,
 ) -> list[ChatMessage]:
-    """Load messages + apply the max-turns trim + apply redaction to
-    role='tool' blocks. Returns fully-materialised `ChatMessage`
-    dataclasses ready to hand to a provider adapter.
+    """Load messages + apply the max-turns window (`_history_start`) +
+    apply redaction to role='tool' blocks. Returns fully-materialised
+    `ChatMessage` dataclasses ready to hand to a provider adapter.
 
     Self-heals orphan `tool_use` blocks. If dispatch crashed mid-turn
     in a prior session and the `tool_result` was never persisted, the
@@ -480,12 +491,10 @@ def _load_history(
     so the model can move on.
     """
     rows = case_chat_biz.list_messages(conversation.id)
-    # Trim from the tail — keep the most recent N user turns plus their
-    # associated assistant / tool exchanges. Rough heuristic: keep
-    # `2 * max_turns` messages (user + assistant pair per turn) plus
-    # any interleaved tool messages.
-    keep = max(2, cfg.max_turns_per_conversation) * 4
-    trimmed = rows[-keep:]
+    # About `2 * max_turns` user + assistant pairs plus the interleaved
+    # tool messages.
+    limit = max(2, cfg.max_turns_per_conversation) * 4
+    trimmed = rows[_history_start([row.role for row in rows], limit):]
     attachments = case_chat_biz.get_attachments_by_id({
         b['attachment_id']
         for row in trimmed if row.role == ROLE_USER
@@ -507,6 +516,42 @@ def _load_history(
             )
         out.append(ChatMessage(role=row.role, content=content))
     return _stitch_orphan_tool_uses(out)
+
+
+def _history_start(roles: list[str], limit: int) -> int:
+    """Index of the first message sent to the model.
+
+    The history goes whole until it outgrows `limit` messages. Then the
+    oldest exchanges are dropped in one go — whole user turns, so a
+    tool_result never loses the tool_use it answers — down to about
+    half the limit, and the start stays put until the history outgrows
+    the limit again.
+
+    A window sliding by one message per request (`rows[-limit:]`)
+    changes the start of the prompt every time, so the provider reads
+    the whole history again instead of serving it from its prompt cache.
+    The start is found by replaying the history's growth: every request
+    lands on the same one until the next drop, with nothing stored.
+    """
+    start = 0
+    turns: list[int] = []  # user turns after `start`
+    for index, role in enumerate(roles):
+        if role == ROLE_USER and index > start:
+            turns.append(index)
+        if index + 1 - start <= limit:
+            continue
+        keep_from = index + 1 - limit // 2
+        later = [turn for turn in turns if turn >= keep_from]
+        if later:
+            start = later[0]
+        elif turns:
+            # The current turn is longer than half the window: keep it whole.
+            start = turns[-1]
+        else:
+            # The current turn alone is longer than the window.
+            continue
+        turns = [turn for turn in turns if turn > start]
+    return start
 
 
 def _stitch_orphan_tool_uses(
@@ -709,9 +754,16 @@ def _consume_stream(
     text_buffer: list[str] = []
     tool_uses: list[dict[str, Any]] = []
 
+    session_id = _session_id(conversation)
+    prefix = prompt_cache_note_request(
+        session_id,
+        {'model': model, 'system': system, 'tools': tools},
+        [{'role': m.role, 'content': m.content} for m in history],
+    )
     events = _interruptible_events(
         provider.stream_completion(
             model=model, system=system, messages=history, tools=tools,
+            session_id=session_id,
         ),
         run,
     )
@@ -719,6 +771,7 @@ def _consume_stream(
         return _drain_stream(
             events=events, text_buffer=text_buffer, tool_uses=tool_uses,
             conversation=conversation, audit_row=audit_row, run=run, emit=emit,
+            prefix=prefix,
         )
     finally:
         events.close()
@@ -733,6 +786,7 @@ def _drain_stream(
     audit_row,
     run: _RunControl,
     emit: Emitter,
+    prefix: PromptPrefix | None = None,
 ) -> _TurnResult:
     response_bytes = 0
     for event in events:
@@ -757,6 +811,11 @@ def _drain_stream(
                 completion_tokens=event.completion_tokens,
                 cache_read_tokens=event.cache_read_tokens,
                 cache_creation_tokens=event.cache_creation_tokens,
+            )
+            prompt_cache_note_usage(
+                _session_id(conversation), prefix,
+                prompt_tokens=event.prompt_tokens,
+                cache_read_tokens=event.cache_read_tokens,
             )
             return _finalise_turn(
                 text=''.join(text_buffer),

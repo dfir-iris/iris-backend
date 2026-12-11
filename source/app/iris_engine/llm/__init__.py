@@ -16,6 +16,8 @@ Structure:
                               content before it enters an LLM request
   * system_prompt.py        — the single canonical system prompt including
                               the untrusted-content clause
+  * prompt_cache.py         — cache breakpoints, the x-session-id header and
+                              the prefix watch that logs cache misses
 
 The provider adapters share a common wire model — Anthropic-shaped
 content blocks — so persisted messages round-trip losslessly regardless

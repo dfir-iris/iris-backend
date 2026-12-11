@@ -56,6 +56,10 @@ class MessageEnd:
     is Anthropic-shaped: 'end_turn' | 'tool_use' | 'max_tokens' | 'stop'.
     Adapters map their provider's native stop reason to this set.
 
+    `prompt_tokens` is the whole prompt, the part served from the
+    prompt cache included (OpenAI's convention; the Anthropic adapter
+    adds its cache counters back to `input_tokens`).
+
     `cache_read_tokens` / `cache_creation_tokens` come from providers
     that report prompt-cache accounting: Anthropic emits both on
     `message_start.usage`, OpenAI emits cache_read only (cached_tokens
@@ -109,6 +113,11 @@ class LLMProvider(Protocol):
     events as they arrive. Under gevent, each yield is a cooperative
     yield-point — the worker is free to service other events between
     tokens.
+
+    `session_id` names a conversation whose requests follow each other
+    (see `prompt_cache`): the adapter sends it as the `x-session-id`
+    header and, where the provider needs them, marks cache breakpoints.
+    One-shot callers leave it None.
     """
     name: str
 
@@ -120,5 +129,6 @@ class LLMProvider(Protocol):
         messages: list[ChatMessage],
         tools: list[ToolSpec],
         max_tokens: int = 4096,
+        session_id: str | None = None,
     ) -> Iterator[LLMEvent]:
         ...

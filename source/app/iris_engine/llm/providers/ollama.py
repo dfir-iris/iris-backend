@@ -24,6 +24,7 @@ from typing import Any, Iterator
 
 import requests
 
+from app.iris_engine.llm.prompt_cache import SESSION_HEADER
 from app.iris_engine.llm.providers.base import (
     ChatMessage,
     Error,
@@ -62,11 +63,16 @@ class OllamaProvider(LLMProvider):
         messages: list[ChatMessage],
         tools: list[ToolSpec],
         max_tokens: int = 4096,
+        session_id: str | None = None,
     ) -> Iterator[LLMEvent]:
         body = self._build_body(model, system, messages, tools, max_tokens)
         headers: dict[str, str] = {'content-type': 'application/json'}
         if self._api_key:
             headers['Authorization'] = f'Bearer {self._api_key}'
+        if session_id:
+            # Ollama reuses its KV cache on its own; the header keeps a
+            # conversation on the same backend behind a load balancer.
+            headers[SESSION_HEADER] = session_id
         url = f'{self._base_url}/api/chat'
 
         try:
