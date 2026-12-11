@@ -241,6 +241,14 @@ class TestsRestAiWorkflows(TestCase):
         self.assertEqual(200, response.status_code)
         self.assertFalse(response.json()['valid'])
 
+    def test_validate_should_report_python_code_the_sandbox_refuses_at_run_time(self):
+        graph = _graph()
+        graph['nodes'][1] = {'id': 'n2', 'type': 'python', 'label': 'Merge', 'position': {'x': 0, 'y': 100},
+                             'config': {'code': "a = {}\nresult = {**a, 'x': 1}"}}
+        response = self._subject.create(f'{_AI_WORKFLOWS}/validate', _body(graph=graph)).json()
+        self.assertEqual([{'node_id': 'n2', 'field': 'code', 'message': 'line 2: ** in a dict literal is not allowed'}],
+                         response['errors'])
+
     def test_validate_with_read_permission_only_should_return_403(self):
         user = self._subject.create_dummy_user(permissions=_AI_WORKFLOWS_READ)
         response = user.create(f'{_AI_WORKFLOWS}/validate', _body())

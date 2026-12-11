@@ -201,6 +201,16 @@ class TestsSandboxContainment(TestCase):
         self.assertFalse(_run('d = {}\nd[(1, len)] = 1')['ok'])
         self.assertFalse(_run('x = {(1, (2, len))}')['ok'])
 
+    def test_literals_refused_by_the_interpreter_should_fail_the_check(self):
+        # Validation and test runs only do the check: it must not pass code a real run refuses
+        self._refused("a = {}\nresult = {**a, 'x': 1}")
+        self._refused("x = b'a'")
+        self._refused('x = 1j')
+        self._refused('x = ...')
+        self.assertEqual([{'line': 2, 'message': '** in a dict literal is not allowed'}],
+                         ai_workflows_sandbox_check("a = {}\nresult = {**a, 'x': 1}"))
+        self.assertEqual({'a': 1, 'x': 2}, _result("a = {'a': 1}\nb = dict(a)\nb.update({'x': 2})\nresult = b"))
+
     def test_error_messages_should_be_bounded(self):
         outcome = _run("s = '<' * 100000\nx = f'{1:{s}}'")
         self.assertFalse(outcome['ok'])

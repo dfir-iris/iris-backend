@@ -96,7 +96,7 @@ Each `trigger` node carries one trigger: its config is `trigger_type` plus the k
 
 **Workflow fields.**
 - `write_tool_allowlist`: write tools the workflow may run directly in `action` and `ai_agent` nodes. Any other write becomes a suggestion an analyst accepts.
-- `max_runs_per_hour`: 0 means unlimited.
+- `max_runs_per_hour`: the runs a workflow may start per rolling hour, 1 to 10,000 (60 by default); there is no unlimited value. Past it, triggers are suppressed ("Hourly run limit reached") and an inbound webhook answers 429.
 - `token_budget_per_run`: the LLM tokens a run may spend, 1 to 10,000,000 (only `ai_agent` nodes spend any). Keep 50000 when the workflow has no AI node.
 - `suggestion_audience`: `entity` (people working on the entity: its owner, the user the run acts as and the user who started the run by hand) or `owner`.
 
@@ -117,6 +117,7 @@ Text fields are **Jinja templates** (sandboxed) rendered with the run context:
 Examples: `{{ entity.alert_title }}`, `{{ nodes.vt.output.body.data.attributes.last_analysis_stats.malicious | default(0) }}`, `{% if vars.score > 5 %}high{% endif %}`.
 
 - A field that is a single `{{ … }}` expression keeps its type in tool arguments, so a number stays a number.
+- **Keys named like a dict method.** In a template or expression, `x.name` looks for an attribute first, so a key named `items`, `keys`, `values`, `get`, `update`, `pop`, `popitem`, `copy`, `clear` or `setdefault` gives the method, not the value: `vars.items` is a function and `vars.items | length` fails. Use brackets: `vars['items']`, `nodes.x.output.body['items']`. `$path` objects and the paths of `condition` rules look keys up directly and are not affected.
 - **`{"$path": "dotted.path"}`.** In tool arguments, `set_variables` values, python inputs and suggested actions, an object of this exact form is replaced by the value at that path *with its structure*: a dict stays a dict, a list stays a list. Use it to pass objects, because a template always yields a string.
   - Example: `{"$path": "nodes.summary.output.result.enrichment"}`.
   - List items are addressed by index: `nodes.x.output.items.0`.
@@ -169,7 +170,9 @@ The config fields are listed with their defaults in the catalogue. Highlights:
 - **`set_variables`**: `variables` is a list of `{name, value}` (a template or a `$path` object), stored under `vars`.
 - **`action`**: runs an IRIS tool, `{tool, arguments}`; the arguments are templates or `$path` objects.
   - **Write tools** must be in `write_tool_allowlist`.
-  - **Scoping.** The case / war room of the run is pinned automatically, so you never pass `case_identifier`.
+  - **Scoping.** The scope arguments of a tool are pinned to the entity of the run, so you never pass them: `case_identifier` on a case run, `war_room_id` on a war room run and, for a write tool, `alert_identifier` on an alert run. A different value is replaced (with a warning in the logs) in `action` nodes and suggested actions; an `ai_agent` asking for one is refused.
+    - So on a case run `iris_alerts_list` lists the alerts **of that case**. That is how a case event workflow gets them: the case events carry no alert ids.
+    - Listings are restricted to the customers of the run: the customer(s) of its entity or, for a run without an entity, the customer scope of the workflow (none: no restriction). When left empty, `customer_identifier` of `iris_alerts_list`, `case_customer_id` of `iris_cases_filter` and `customer_id` of `iris_customers_get` get the run's customer (a run with several customers, such as a war room spanning customers, must pass one of them), `customer_ids` of `iris_customers_list` gets all of them and `iris_search` the case(s) of the run. Another customer is refused, and `iris_cases_list` and `iris_war_rooms_list`, which cannot be restricted, are refused on such a run.
   - Output: `ok`, `executed`, `result` and `tool_call_id`.
   - **Customer.** `iris_customers_get` reads the customer of the run's case (pinned like a case) or a `customer_id`: name, description, SLA, custom attributes, contacts and `customer_key_values`, free per-customer settings such as a tenant ID (`{"ENTRA_TENANT_ID": "…"}`) edited in Settings → Customers. The key/values are not secret: keep credentials in the keystore, and use a key/value to choose, per customer, what a request targets.
   - **Customers.** `iris_customers_list` lists the customers the run-as user can access (`search` on the name or description, or `customer_ids`), with their `customer_key_values`; it is the way to find the customer of an external tenant (a key/value such as `{"EXTERNAL_TENANT_ID": "…"}`, else the name). Under a customer scope it only lists those customers. Like `iris_customers_get`, the administrator must enable it in the MCP settings.
@@ -235,6 +238,8 @@ A script transforms data. It runs in a restricted subset of Python, interpreted 
 - **Not allowed:**
   - `import`, `class`, `with`, `global`, `raise`, `del`, `yield`, `async`, `assert`, walrus
   - decorators, `*args` / `**kwargs`
+  - `**` in a dict literal (`{**a, 'x': 1}`): copy then update, `b = dict(a)` and `b.update({'x': 1})`, or use a comprehension
+  - bytes (`b'…'`), complex (`1j`) and `...` literals
   - **attribute access** (only allow-listed method calls such as `s.lower()`, `d.get(k)`, `l.append(x)`)
   - any name starting with `_`
   - `%` string formatting
