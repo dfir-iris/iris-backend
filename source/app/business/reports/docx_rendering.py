@@ -44,7 +44,7 @@ import os
 import re
 from typing import Dict
 
-from docxtpl import DocxTemplate
+from docform import DocxTemplate
 from docx_generator.adapters.docx.style_adapter import get_document_render_styles
 from docx_generator.adapters.mistletoe.DocxRenderer import DocxRenderer
 from docx_generator.docx_generator import DocxGenerator
@@ -54,7 +54,7 @@ from app.iris_engine.utils.common import IrisJinjaEnv
 
 # A `{{ x|markdown }}` field alone in its paragraph. The filter renders
 # whole paragraphs and tables, so the field has to replace its paragraph
-# (docxtpl's `{{p ... }}`); left inline they end up inside a `<w:t>`.
+# (docform's `{{p ... }}`); left inline they end up inside a `<w:t>`.
 # Templates uploaded from the shipped sample before it was fixed still
 # use the inline form.
 _INLINE_MARKDOWN_FIELD = re.compile(r'\{\{\s*(?!(?:p|r|tr|tc)\s)[^{}]*\|\s*markdown\b[^{}]*\}\}')
