@@ -26,6 +26,7 @@ import hashlib
 import re
 from contextlib import ExitStack
 from datetime import datetime
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import MagicMock
 from unittest.mock import patch
@@ -96,6 +97,37 @@ class TestDedupeKey(TestCase):
             _dedupe_key(alert_a, rule),
             _dedupe_key(alert_b, rule),
         )
+
+    def test_ioc_group_uses_distinct_values_in_any_order(self):
+        rule = _Rule(conditions={'group_by': ['iocs.ioc_value']})
+        first = SimpleNamespace(ioc_value='first.example')
+        second = SimpleNamespace(ioc_value='second.example')
+
+        original = _Alert(iocs=[first, second])
+        reordered = _Alert(iocs=[second, first, first])
+        different = _Alert(iocs=[SimpleNamespace(ioc_value='other.example')])
+
+        self.assertEqual(_dedupe_key(original, rule), _dedupe_key(reordered, rule))
+        self.assertNotEqual(_dedupe_key(original, rule), _dedupe_key(different, rule))
+
+    def test_asset_group_uses_host_names_and_addresses(self):
+        first = _Alert(assets=[SimpleNamespace(asset_name='host-a', asset_ip='192.0.2.10')])
+        second = _Alert(assets=[SimpleNamespace(asset_name='host-b', asset_ip='192.0.2.20')])
+
+        for field in ('assets.asset_name', 'assets.asset_ip'):
+            with self.subTest(field=field):
+                rule = _Rule(conditions={'group_by': [field]})
+                self.assertNotEqual(_dedupe_key(first, rule), _dedupe_key(second, rule))
+
+    def test_source_content_group_reads_nested_values(self):
+        rule = _Rule(conditions={'group_by': ['alert_source_content.details.0.ioc_ip']})
+        first = _Alert(alert_source_content={'details': [{'ioc_ip': '192.0.2.10'}]})
+        second = _Alert(alert_source_content={'details': [{'ioc_ip': '192.0.2.20'}]})
+        missing = _Alert(alert_source_content={'details': []})
+        null = _Alert(alert_source_content=None)
+
+        self.assertNotEqual(_dedupe_key(first, rule), _dedupe_key(second, rule))
+        self.assertEqual(_dedupe_key(missing, rule), _dedupe_key(null, rule))
 
     def test_extra_group_by_field_changes_key(self):
         rule_without = _Rule(conditions={'group_by': ['alert_customer_id']})
