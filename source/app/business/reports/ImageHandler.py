@@ -24,7 +24,7 @@ import uuid
 import re
 
 from pathlib import Path
-from docxtpl import DocxTemplate
+from docform import DocxTemplate
 
 from docx_generator.globals.picture_globals import PictureGlobals
 from docx_generator.exceptions.rendering_error import RenderingError
