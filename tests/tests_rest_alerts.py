@@ -16,6 +16,7 @@
 #  along with this program; if not, write to the Free Software Foundation,
 #  Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
+from concurrent.futures import ThreadPoolExecutor
 from unittest import TestCase
 from iris import Iris
 from iris import ADMINISTRATOR_USER_IDENTIFIER
@@ -38,6 +39,12 @@ _SEVERITY_HIGH = 5
 _SEVERITY_CRITICAL = 6
 _STATUS_ASSIGNED = 3
 _STATUS_CLOSED = 6
+
+# Enough writes in flight for several to share a gevent worker of the
+# stack, which is where concurrent requests used to swap alerts (#1173).
+_CONCURRENT_WRITERS = 8
+_CONCURRENT_ALERTS = 16
+_CONCURRENT_ROUNDS = 3
 
 
 class TestsRestAlerts(TestCase):
@@ -579,6 +586,97 @@ class TestsRestAlerts(TestCase):
         }
         response = self._subject.update(f'/api/v2/alerts/{identifier}', {'alert_source_content': alert_source_content}).json()
         self.assertEqual(alert_source_content, response['alert_source_content'])
+
+    # Every write below brings a tag of its own and one shared with the
+    # other writes of its batch. Both are new, so each load registers
+    # tags: that I/O is where a request used to hand the worker over
+    # while its alert sat on the shared schema, and the shared tag is
+    # the one concurrent requests raced to insert. Tags outlive
+    # clear_database(), so batches are named after the first alert of the
+    # test, whose identifier no other run gets.
+
+    def _create_alerts_to_write_concurrently(self):
+        return [self._create_alert(f'alert {index}')['alert_id'] for index in range(_CONCURRENT_ALERTS)]
+
+    def _update_alert_concurrently(self, identifier, batch):
+        body = {
+            'alert_description': f'for {identifier} in {batch}',
+            'alert_tags': f'owner:{identifier}-{batch},batch:{batch}',
+        }
+        return self._subject.update(f'/api/v2/alerts/{identifier}', body)
+
+    def _create_alert_concurrently(self, index, batch):
+        body = {
+            'alert_title': f'created {index}',
+            'alert_severity_id': _SEVERITY_MEDIUM,
+            'alert_status_id': _STATUS_ASSIGNED,
+            'alert_customer_id': IRIS_INITIAL_CUSTOMER_IDENTIFIER,
+            'alert_tags': f'created:{index}-{batch},batch:{batch}',
+        }
+        return self._subject.create(_ALERTS_URL, body)
+
+    def _escalate_alert_concurrently(self, identifier, batch):
+        body = {
+            'case_title': f'escalated {identifier}',
+            'case_tags': f'batch:{batch}',
+        }
+        return self._subject.create(f'/api/v2/alerts/escalate/{identifier}', body)
+
+    def test_concurrent_updates_should_each_update_the_alert_they_name(self):
+        identifiers = self._create_alerts_to_write_concurrently()
+
+        for round_index in range(_CONCURRENT_ROUNDS):
+            batch = f'{identifiers[0]}.{round_index}'
+            with ThreadPoolExecutor(max_workers=_CONCURRENT_WRITERS) as executor:
+                responses = list(executor.map(self._update_alert_concurrently, identifiers,
+                                              [batch] * len(identifiers)))
+
+            for identifier, response in zip(identifiers, responses):
+                self.assertEqual(200, response.status_code)
+                self.assertEqual(identifier, response.json()['alert_id'])
+            for identifier in identifiers:
+                alert = self._subject.get(f'/api/v2/alerts/{identifier}').json()
+                self.assertEqual(f'for {identifier} in {batch}', alert['alert_description'])
+                self.assertEqual(f'owner:{identifier}-{batch},batch:{batch}', alert['alert_tags'])
+
+    def test_concurrent_creates_should_not_overwrite_the_alerts_being_updated(self):
+        identifiers = self._create_alerts_to_write_concurrently()
+        batch = f'{identifiers[0]}.mixed'
+
+        with ThreadPoolExecutor(max_workers=_CONCURRENT_WRITERS) as executor:
+            writes = []
+            for index, identifier in enumerate(identifiers):
+                writes.append(executor.submit(self._create_alert_concurrently, index, batch))
+                writes.append(executor.submit(self._update_alert_concurrently, identifier, batch))
+            creates = [write.result() for write in writes[0::2]]
+            updates = [write.result() for write in writes[1::2]]
+
+        self.assertEqual([201] * len(creates), [response.status_code for response in creates])
+        self.assertEqual([200] * len(updates), [response.status_code for response in updates])
+        created_identifiers = {response.json()['alert_id'] for response in creates}
+        self.assertEqual(len(creates), len(created_identifiers))
+        self.assertFalse(created_identifiers & set(identifiers))
+        for index, identifier in enumerate(identifiers):
+            alert = self._subject.get(f'/api/v2/alerts/{identifier}').json()
+            self.assertEqual(f'alert {index}', alert['alert_title'])
+            self.assertEqual(f'for {identifier} in {batch}', alert['alert_description'])
+
+    def test_concurrent_escalations_should_each_create_their_case_with_the_shared_new_tag(self):
+        identifiers = self._create_alerts_to_write_concurrently()
+        batch = f'{identifiers[0]}.escalated'
+
+        with ThreadPoolExecutor(max_workers=_CONCURRENT_WRITERS) as executor:
+            responses = list(executor.map(self._escalate_alert_concurrently, identifiers,
+                                          [batch] * len(identifiers)))
+
+        self.assertEqual([200] * len(responses), [response.status_code for response in responses])
+        case_identifiers = {response.json()['case_id'] for response in responses}
+        self.assertEqual(len(identifiers), len(case_identifiers))
+        tags = [self._subject.get(f'/api/v2/cases/{case_identifier}').json()['tags']
+                for case_identifier in case_identifiers]
+        self.assertEqual({f'batch:{batch}'}, {tag['tag_title'] for case_tags in tags for tag in case_tags})
+        self.assertEqual(1, len({tag['id'] for case_tags in tags for tag in case_tags}))
+        self.assertEqual([1] * len(tags), [len(case_tags) for case_tags in tags])
 
     def test_create_alert_should_return_asset_name_when_we_add_asset(self):
         asset_name = 'My super asset'

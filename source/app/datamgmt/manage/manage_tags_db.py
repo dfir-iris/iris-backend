@@ -110,26 +110,16 @@ def register_db_tags_from_string(tags_value):
 
 def add_db_tag(tag_title, tag_namespace=None):
     """
-    Adds a tag to the database.
+    Adds a tag to the database, unless a tag with that title exists.
 
     :param tag_title: Tag title
     :param tag_namespace: Tag namespace
-    :return: Tag ID
+    :return: The tag
     """
 
-    tag = Tags(tag_title=tag_title, namespace=tag_namespace)
-
     try:
-        # Only add the tag if it doesn't already exist
-        existing_tag = Tags.query.filter_by(tag_title=tag_title).first()
-        if existing_tag:
-            return existing_tag
-
-        tag.save()
-        db.session.commit()
+        return Tags(tag_title=tag_title, namespace=tag_namespace).save()
 
     except Exception as e:
         logger.exception(f"Failed to add tag: {e}")
         raise e
-
-    return tag

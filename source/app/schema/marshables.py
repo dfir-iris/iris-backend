@@ -16,6 +16,7 @@
 #  along with this program; if not, write to the Free Software Foundation,
 #  Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
+import copy
 import datetime
 import dateutil.parser
 import os
@@ -205,6 +206,31 @@ def _is_relationship_field(field) -> bool:
     return isinstance(field, (fields.Nested, Related, RelatedList))
 
 
+class ReentrantAutoSchema(ma.SQLAlchemyAutoSchema):
+    """Base of every model schema: one instance can serve concurrent loads.
+
+    marshmallow-sqlalchemy parks the row a load writes to on the schema
+    itself: load(instance=...) stores it in `self.instance` for the
+    make_instance post-load hook, and a load without one adopts whatever
+    is parked there. The v2 endpoints build their schema once per process
+    and the app runs on gevent, so a load suspended on I/O in a hook let
+    another request's load replace that row (#1173):
+
+    - an update wrote its payload into another request's alert and
+      answered with that alert;
+    - a create adopted the alert an update had parked, and overwrote it;
+    - the request whose row was replaced found it gone and built a
+      fresh, detached alert from its partial payload instead.
+
+    Each load therefore runs on a shallow copy of the schema, which keeps
+    that state private to the call. The copy shares the fields and hooks,
+    which a load only reads.
+    """
+
+    def load(self, data, *args, **kwargs):
+        return super(ReentrantAutoSchema, copy.copy(self)).load(data, *args, **kwargs)
+
+
 class IdentityPinnedLoadMixin:
     """Keeps a load from reaching rows other than the one being written.
 
@@ -256,7 +282,7 @@ class IdentityPinnedLoadMixin:
         return data
 
 
-class CaseNoteDirectorySchema(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
+class CaseNoteDirectorySchema(IdentityPinnedLoadMixin, ReentrantAutoSchema):
     """Schema for serializing and deserializing CaseNoteDirectory objects.
 
     This schema defines the fields to include when serializing and deserializing CaseNoteDirectory objects.
@@ -357,7 +383,7 @@ class SearchCaseNoteDirectorySchema(CaseNoteDirectorySchema):
         return data
 
 
-class UserApiKeySchema(ma.SQLAlchemyAutoSchema):
+class UserApiKeySchema(ReentrantAutoSchema):
     """Serialize a `UserApiKey` row.
 
     `key_hash` is excluded from dumps — it's the only value on the row
@@ -382,7 +408,7 @@ class UserApiKeySchema(ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class UserSchema(ma.SQLAlchemyAutoSchema):
+class UserSchema(ReentrantAutoSchema):
     """Schema for serializing and deserializing User objects.
 
     This schema defines the fields to include when serializing and deserializing User objects.
@@ -560,7 +586,7 @@ class UserSchema(ma.SQLAlchemyAutoSchema):
         return data
 
 
-class CommentSchema(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
+class CommentSchema(IdentityPinnedLoadMixin, ReentrantAutoSchema):
     """Schema for serializing and deserializing Comment objects.
 
     This schema defines the fields to include when serializing and deserializing Comment objects.
@@ -578,7 +604,7 @@ class CommentSchema(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class CaseNoteRevisionSchema(ma.SQLAlchemyAutoSchema):
+class CaseNoteRevisionSchema(ReentrantAutoSchema):
     """Schema for serializing and deserializing CaseNoteVersion objects."""
     user_name = fields.String()
 
@@ -589,7 +615,7 @@ class CaseNoteRevisionSchema(ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class CaseNoteSchema(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
+class CaseNoteSchema(IdentityPinnedLoadMixin, ReentrantAutoSchema):
     """Schema for serializing and deserializing CaseNote objects.
 
     This schema defines the fields to include when serializing and deserializing CaseNote objects.
@@ -761,7 +787,7 @@ class CaseAddNoteSchema(ma.Schema):
         return data
 
 
-class CaseGroupNoteSchema(ma.SQLAlchemyAutoSchema):
+class CaseGroupNoteSchema(ReentrantAutoSchema):
     """Schema for serializing and deserializing NotesGroup objects.
 
     This schema defines the fields to include when serializing and deserializing NotesGroup objects.
@@ -775,7 +801,7 @@ class CaseGroupNoteSchema(ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class AssetTypeSchema(ma.SQLAlchemyAutoSchema):
+class AssetTypeSchema(ReentrantAutoSchema):
     """Schema for serializing and deserializing AssetsType objects.
 
     This schema defines the fields to include when serializing and deserializing AssetsType objects.
@@ -858,7 +884,7 @@ class AssetTypeSchema(ma.SQLAlchemyAutoSchema):
         return fpath
 
 
-class CaseAssetsSchema(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
+class CaseAssetsSchema(IdentityPinnedLoadMixin, ReentrantAutoSchema):
     """Schema for serializing and deserializing CaseAssets objects.
 
     This schema defines the fields to include when serializing and deserializing CaseAssets objects.
@@ -1066,7 +1092,7 @@ class CaseTemplateSchema(ma.Schema):
     )
 
 
-class IocTypeSchema(ma.SQLAlchemyAutoSchema):
+class IocTypeSchema(ReentrantAutoSchema):
     """Schema for serializing and deserializing IocType objects.
 
     This schema defines the fields to include when serializing and deserializing IocType objects.
@@ -1113,7 +1139,7 @@ class IocTypeSchema(ma.SQLAlchemyAutoSchema):
         return data
 
 
-class TlpSchema(ma.SQLAlchemyAutoSchema):
+class TlpSchema(ReentrantAutoSchema):
     class Meta:
         model = Tlp
         load_instance = True
@@ -1122,7 +1148,7 @@ class TlpSchema(ma.SQLAlchemyAutoSchema):
 
 
 # TODO try to remove IocSchema and replace it by this new schema
-class IocSchemaForAPIV2(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
+class IocSchemaForAPIV2(IdentityPinnedLoadMixin, ReentrantAutoSchema):
     """Schema for serializing and deserializing IOC objects.
 
     This schema defines the fields to include when serializing and deserializing IOC objects.
@@ -1227,7 +1253,7 @@ class IocSchemaForAPIV2(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
         return data
 
 
-class IocSchema(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
+class IocSchema(IdentityPinnedLoadMixin, ReentrantAutoSchema):
     """Schema for serializing and deserializing IOC objects.
 
     This schema defines the fields to include when serializing and deserializing IOC objects.
@@ -1329,7 +1355,7 @@ class IocSchema(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
         return data
 
 
-class UserFullSchema(ma.SQLAlchemyAutoSchema):
+class UserFullSchema(ReentrantAutoSchema):
     """
     Schema for serializing and deserializing User objects.
 
@@ -1349,7 +1375,7 @@ class UserFullSchema(ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class EventSchema(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
+class EventSchema(IdentityPinnedLoadMixin, ReentrantAutoSchema):
     """Schema for serializing and deserializing Event objects.
 
     This schema defines the fields to include when serializing and deserializing Event objects.
@@ -1516,7 +1542,7 @@ class EventSchema(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
         return event.category[0].id
 
 
-class DSPathSchema(ma.SQLAlchemyAutoSchema):
+class DSPathSchema(ReentrantAutoSchema):
     """Schema for serializing and deserializing DataStorePath objects.
 
     This schema defines the fields to include when serializing and deserializing DataStorePath objects.
@@ -1531,7 +1557,7 @@ class DSPathSchema(ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class DSFileSchema(ma.SQLAlchemyAutoSchema):
+class DSFileSchema(ReentrantAutoSchema):
     """Schema for serializing and deserializing DataStoreFile objects.
 
     This schema defines the fields to include when serializing and deserializing DataStoreFile objects.
@@ -1702,7 +1728,7 @@ def _validate_no_proxy(value):
         raise ValidationError(f'Not a host, domain, IP address or network: {", ".join(invalid[:5])}')
 
 
-class ServerSettingsSchema(ma.SQLAlchemyAutoSchema):
+class ServerSettingsSchema(ReentrantAutoSchema):
     """Schema for the singleton `ServerSettings` row.
 
     Every editable column on the model is declared explicitly so the
@@ -1820,7 +1846,7 @@ class ServerSettingsSchema(ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class ChatbotPolicySchema(ma.SQLAlchemyAutoSchema):
+class ChatbotPolicySchema(ReentrantAutoSchema):
     """Admin CRUD schema for `ChatbotPolicy`.
 
     `api_key` is write-only on the wire — the frontend never receives
@@ -1861,7 +1887,7 @@ class ChatbotPolicySchema(ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class CaseChatConversationSchema(ma.SQLAlchemyAutoSchema):
+class CaseChatConversationSchema(ReentrantAutoSchema):
     """Serialize a `CaseChatConversation` row.
 
     Read-heavy schema — the SPA gets conversation metadata from GET
@@ -1897,7 +1923,7 @@ class CaseChatConversationSchema(ma.SQLAlchemyAutoSchema):
         exclude = ['run_token', 'run_heartbeat_at', 'interrupt_requested']
 
 
-class CaseChatMessageSchema(ma.SQLAlchemyAutoSchema):
+class CaseChatMessageSchema(ReentrantAutoSchema):
     """Serialize a `CaseChatMessage` row.
 
     `content` is JSONB Anthropic-shaped content blocks — the SPA renders
@@ -1919,7 +1945,7 @@ class CaseChatMessageSchema(ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class CaseChatPendingToolCallSchema(ma.SQLAlchemyAutoSchema):
+class CaseChatPendingToolCallSchema(ReentrantAutoSchema):
     """Serialize a `CaseChatPendingToolCall` row for the Approve/Deny UI."""
     id: int = auto_field('id', dump_only=True)
     conversation_id: int = auto_field('conversation_id', dump_only=True)
@@ -1940,7 +1966,7 @@ class CaseChatPendingToolCallSchema(ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class CaseChatEgressAuditSchema(ma.SQLAlchemyAutoSchema):
+class CaseChatEgressAuditSchema(ReentrantAutoSchema):
     """Serialize a `CaseChatEgressAudit` row for the admin audit page."""
     id: int = auto_field('id', dump_only=True)
     conversation_id: int = auto_field('conversation_id', dump_only=True)
@@ -1963,7 +1989,7 @@ class CaseChatEgressAuditSchema(ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class ContactSchema(ma.SQLAlchemyAutoSchema):
+class ContactSchema(ReentrantAutoSchema):
     """Schema for serializing and deserializing Contact objects.
 
     This schema defines the fields to include when serializing and deserializing Contact objects.
@@ -1984,7 +2010,7 @@ class ContactSchema(ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class CaseClassificationSchema(ma.SQLAlchemyAutoSchema):
+class CaseClassificationSchema(ReentrantAutoSchema):
     """Schema for serializing and deserializing CaseClassification objects.
 
     This schema defines the fields to include when serializing and deserializing CaseClassification objects.
@@ -2026,7 +2052,7 @@ class CaseClassificationSchema(ma.SQLAlchemyAutoSchema):
         return data
 
 
-class EvidenceTypeSchema(ma.SQLAlchemyAutoSchema):
+class EvidenceTypeSchema(ReentrantAutoSchema):
     """Schema for serializing and deserializing EvidenceType objects.
 
     This schema defines the fields to include when serializing and deserializing EvidenceType objects.
@@ -2067,7 +2093,7 @@ class EvidenceTypeSchema(ma.SQLAlchemyAutoSchema):
         return data
 
 
-class CaseSchema(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
+class CaseSchema(IdentityPinnedLoadMixin, ReentrantAutoSchema):
     """Schema for serializing and deserializing Case objects.
 
     This schema defines the fields to include when serializing and deserializing Case objects.
@@ -2180,7 +2206,7 @@ class CaseSchema(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
         return data
 
 
-class CaseStateSchema(ma.SQLAlchemyAutoSchema):
+class CaseStateSchema(ReentrantAutoSchema):
     """Schema for serializing and deserializing CaseState objects.
 
     This schema defines the fields to include when serializing and deserializing CaseState objects.
@@ -2198,7 +2224,7 @@ class CaseStateSchema(ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class GlobalTasksSchema(ma.SQLAlchemyAutoSchema):
+class GlobalTasksSchema(ReentrantAutoSchema):
     """Schema for serializing and deserializing GlobalTasks objects.
 
     This schema defines the fields to include when serializing and deserializing GlobalTasks objects.
@@ -2267,7 +2293,7 @@ def _customer_key_values_validate(value: Dict[str, str]) -> None:
             raise ValidationError(f'The value of {key} is longer than {_CUSTOMER_KEY_VALUES_MAX_VALUE} characters')
 
 
-class CustomerSchema(ma.SQLAlchemyAutoSchema):
+class CustomerSchema(ReentrantAutoSchema):
     """Schema for serializing and deserializing Customer objects.
 
     This schema defines the fields to include when serializing and deserializing Customer objects.
@@ -2373,7 +2399,7 @@ class TaskLogSchema(ma.Schema):
         unknown = EXCLUDE
 
 
-class AssetFlagSchema(ma.SQLAlchemyAutoSchema):
+class AssetFlagSchema(ReentrantAutoSchema):
     """Dump-only schema of an asset flag (taxonomy entry)."""
 
     class Meta:
@@ -2382,7 +2408,7 @@ class AssetFlagSchema(ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class CaseAssetFlagSchema(ma.SQLAlchemyAutoSchema):
+class CaseAssetFlagSchema(ReentrantAutoSchema):
     """Dump-only schema of a flag set on a case asset."""
     flag = fields.Nested('AssetFlagSchema', dump_only=True)
 
@@ -2393,7 +2419,7 @@ class CaseAssetFlagSchema(ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class AnalysisStatusSchema(ma.SQLAlchemyAutoSchema):
+class AnalysisStatusSchema(ReentrantAutoSchema):
     """Schema for serializing and deserializing AnalysisStatus objects.
 
     This schema defines the fields to include when serializing and deserializing AnalysisStatus objects.
@@ -2407,7 +2433,7 @@ class AnalysisStatusSchema(ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class TaskStatusSchema(ma.SQLAlchemyAutoSchema):
+class TaskStatusSchema(ReentrantAutoSchema):
     """Schema for serializing and deserializing TaskStatus objects.
 
     This schema defines the fields to include when serializing and deserializing TaskStatus objects.
@@ -2421,7 +2447,7 @@ class TaskStatusSchema(ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class CaseTaskSchema(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
+class CaseTaskSchema(IdentityPinnedLoadMixin, ReentrantAutoSchema):
     """Schema for serializing and deserializing CaseTask objects.
 
     This schema defines the fields to include when serializing and deserializing CaseTask objects.
@@ -2536,7 +2562,7 @@ class CaseTaskSchema(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
         return data
 
 
-class CaseEvidenceSchema(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
+class CaseEvidenceSchema(IdentityPinnedLoadMixin, ReentrantAutoSchema):
     """Schema for serializing and deserializing CaseEvidence objects.
 
     This schema defines the fields to include when serializing and deserializing CaseEvidence objects.
@@ -2592,7 +2618,7 @@ class CaseEvidenceSchema(IdentityPinnedLoadMixin, ma.SQLAlchemyAutoSchema):
         return data
 
 
-class AuthorizationGroupSchema(ma.SQLAlchemyAutoSchema):
+class AuthorizationGroupSchema(ReentrantAutoSchema):
     """Schema for serializing and deserializing AuthorizationGroup objects.
 
     This schema defines the fields to include when serializing and deserializing AuthorizationGroup objects.
@@ -2699,7 +2725,7 @@ class AuthorizationGroupSchema(ma.SQLAlchemyAutoSchema):
         return data
 
 
-class AuthorizationOrganisationSchema(ma.SQLAlchemyAutoSchema):
+class AuthorizationOrganisationSchema(ReentrantAutoSchema):
     """Schema for serializing and deserializing AuthorizationOrganisation objects.
 
     This schema defines the fields to include when serializing and deserializing AuthorizationOrganisation objects.
@@ -2747,7 +2773,7 @@ class AuthorizationOrganisationSchema(ma.SQLAlchemyAutoSchema):
         return data
 
 
-class BasicUserSchema(ma.SQLAlchemyAutoSchema):
+class BasicUserSchema(ReentrantAutoSchema):
     """Schema for serializing and deserializing basic User objects.
 
     This schema defines the fields to include when serializing and deserializing basic User objects.
@@ -2770,7 +2796,7 @@ class BasicUserSchema(ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class SeveritySchema(ma.SQLAlchemyAutoSchema):
+class SeveritySchema(ReentrantAutoSchema):
     """Schema for serializing and deserializing Severity objects.
 
     This schema defines the fields to include when serializing and deserializing Severity objects.
@@ -2784,7 +2810,7 @@ class SeveritySchema(ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class AlertStatusSchema(ma.SQLAlchemyAutoSchema):
+class AlertStatusSchema(ReentrantAutoSchema):
     """Schema for serializing and deserializing AlertStatus objects.
 
     This schema defines the fields to include when serializing and deserializing AlertStatus objects.
@@ -2798,7 +2824,7 @@ class AlertStatusSchema(ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class AlertResolutionSchema(ma.SQLAlchemyAutoSchema):
+class AlertResolutionSchema(ReentrantAutoSchema):
     """Schema for serializing and deserializing AlertResolution objects.
 
     This schema defines the fields to include when serializing and deserializing AlertStatus objects.
@@ -2812,7 +2838,7 @@ class AlertResolutionSchema(ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class EventCategorySchema(ma.SQLAlchemyAutoSchema):
+class EventCategorySchema(ReentrantAutoSchema):
     """Schema for serializing and deserializing EventCategory objects.
 
     This schema defines the fields to include when serializing and deserializing EventCategory objects.
@@ -2834,7 +2860,7 @@ class AlertCaseSchema(ma.Schema):
         return Cases.query.filter(Cases.case_id == data.get('case_id')).first()
 
 
-class AlertSchema(ma.SQLAlchemyAutoSchema):
+class AlertSchema(ReentrantAutoSchema):
     """Schema for serializing and deserializing Alert objects.
 
     This schema defines the fields to include when serializing and deserializing Alert objects.
@@ -2886,7 +2912,7 @@ class AlertSchema(ma.SQLAlchemyAutoSchema):
         return data
 
 
-class SavedFilterSchema(ma.SQLAlchemyAutoSchema):
+class SavedFilterSchema(ReentrantAutoSchema):
     """Schema for serializing and deserializing SavedFilter objects.
 
     This schema defines the fields to include when serializing and deserializing SavedFilter objects.
@@ -2901,14 +2927,14 @@ class SavedFilterSchema(ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class IrisModuleSchema(ma.SQLAlchemyAutoSchema):
+class IrisModuleSchema(ReentrantAutoSchema):
     class Meta:
         model = IrisModule
         load_instance = True
         unknown = EXCLUDE
 
 
-class ModuleHooksSchema(ma.SQLAlchemyAutoSchema):
+class ModuleHooksSchema(ReentrantAutoSchema):
     """Schema for serializing and deserializing ModuleHooks objects.
 
     This schema defines the fields to include when serializing and deserializing ModuleHooks objects.
@@ -2923,7 +2949,7 @@ class ModuleHooksSchema(ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class TagsSchema(ma.SQLAlchemyAutoSchema):
+class TagsSchema(ReentrantAutoSchema):
     class Meta:
         model = Tags
         load_instance = True
@@ -2932,7 +2958,7 @@ class TagsSchema(ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class ReviewStatusSchema(ma.SQLAlchemyAutoSchema):
+class ReviewStatusSchema(ReentrantAutoSchema):
     class Meta:
         model = ReviewStatus
         load_instance = True
@@ -2941,7 +2967,7 @@ class ReviewStatusSchema(ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class CaseProtagonistSchema(ma.SQLAlchemyAutoSchema):
+class CaseProtagonistSchema(ReentrantAutoSchema):
     """Schema for serializing and deserializing CaseProtagonist objects."""
 
     class Meta:
@@ -2957,7 +2983,7 @@ class CaseProtagonistSchema(ma.SQLAlchemyAutoSchema):
 # * POST /api/v2/cases
 # * GET /api/v2/cases/{identifier}
 # TODO The objective could then be to remove CaseSchema and CaseDetailsSchema
-class CaseSchemaForAPIV2(ma.SQLAlchemyAutoSchema):
+class CaseSchemaForAPIV2(ReentrantAutoSchema):
     """Schema for serializing and deserializing Case objects.
 
     This schema defines the fields to include when serializing and deserializing Case objects.
@@ -3084,7 +3110,7 @@ class CaseSchemaForAPIV2(ma.SQLAlchemyAutoSchema):
         raise ValidationError('Invalid client id', field_name='case_customer_id')
 
 
-class CaseDetailsSchema(ma.SQLAlchemyAutoSchema):
+class CaseDetailsSchema(ReentrantAutoSchema):
     """Schema for serializing and deserializing Case objects in details."""
     client = ma.Nested(CustomerSchema)
     owner = ma.Nested(UserSchema, only=['id', 'user_name', 'user_login', 'user_email'])
@@ -3128,7 +3154,7 @@ class CaseDetailsSchema(ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class UserSchemaForAPIV2(ma.SQLAlchemyAutoSchema):
+class UserSchemaForAPIV2(ReentrantAutoSchema):
     """Schema for serializing and deserializing User objects.
 
     This schema defines the fields to include when serializing and deserializing User objects.
@@ -3324,14 +3350,14 @@ class UserSchemaForAPIV2(ma.SQLAlchemyAutoSchema):
         return data
 
 
-class AlertClusterStatusSchema(ma.SQLAlchemyAutoSchema):
+class AlertClusterStatusSchema(ReentrantAutoSchema):
     class Meta:
         model = AlertClusterStatus
         load_instance = True
         unknown = EXCLUDE
 
 
-class AlertClusterSchema(ma.SQLAlchemyAutoSchema):
+class AlertClusterSchema(ReentrantAutoSchema):
     status = ma.Nested(AlertClusterStatusSchema, dump_only=True)
     severity = ma.Nested(SeveritySchema, dump_only=True)
     customer = ma.Nested(CustomerSchema, dump_only=True)
@@ -3417,7 +3443,7 @@ def _validate_rule_conditions(payload):
         raise ValidationError('rule_conditions.group_by must be a list of field names')
 
 
-class ClusterRuleSchema(ma.SQLAlchemyAutoSchema):
+class ClusterRuleSchema(ReentrantAutoSchema):
     class Meta:
         model = ClusterRule
         include_fk = True
@@ -3443,7 +3469,7 @@ class ClusterRuleSchema(ma.SQLAlchemyAutoSchema):
         return data
 
 
-class InvestigationFlowStepSchema(ma.SQLAlchemyAutoSchema):
+class InvestigationFlowStepSchema(ReentrantAutoSchema):
     # `flow_id` is set by the route from the URL path (see
     # `flow_step_create` in `app/business/investigation_flows.py`), so the
     # client must not have to repeat it in the body. Without this override
@@ -3460,7 +3486,7 @@ class InvestigationFlowStepSchema(ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class InvestigationFlowSchema(ma.SQLAlchemyAutoSchema):
+class InvestigationFlowSchema(ReentrantAutoSchema):
     steps = ma.Nested(InvestigationFlowStepSchema, many=True)
 
     class Meta:
@@ -3503,7 +3529,7 @@ class InvestigationFlowSchema(ma.SQLAlchemyAutoSchema):
         return data
 
 
-class AlertInvestigationProgressSchema(ma.SQLAlchemyAutoSchema):
+class AlertInvestigationProgressSchema(ReentrantAutoSchema):
     completed_by = ma.Nested(UserSchema, only=['id', 'user_name', 'user_login'], dump_only=True)
 
     class Meta:
@@ -3513,7 +3539,7 @@ class AlertInvestigationProgressSchema(ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class AlertClusterInvestigationProgressSchema(ma.SQLAlchemyAutoSchema):
+class AlertClusterInvestigationProgressSchema(ReentrantAutoSchema):
     completed_by = ma.Nested(UserSchema, only=['id', 'user_name', 'user_login'], dump_only=True)
 
     class Meta:
@@ -3523,7 +3549,7 @@ class AlertClusterInvestigationProgressSchema(ma.SQLAlchemyAutoSchema):
         unknown = EXCLUDE
 
 
-class BannerSchema(ma.SQLAlchemyAutoSchema):
+class BannerSchema(ReentrantAutoSchema):
     """Marshmallow schema for the admin-managed top banners.
 
     `purpose` is validated against the same tuple the DB `CHECK` uses so
@@ -3677,7 +3703,7 @@ class TutorialStepSchema(Schema):
                 if key in ('title', 'body') or value not in ('', None, [])}
 
 
-class TutorialSchema(ma.SQLAlchemyAutoSchema):
+class TutorialSchema(ReentrantAutoSchema):
     """Marshmallow schema for admin-authored tutorials.
 
     `steps` is validated step by step so a malformed row can never reach
@@ -3708,7 +3734,7 @@ class TutorialSchema(ma.SQLAlchemyAutoSchema):
                                   field_name='steps')
 
 
-class ManagedAssetSchema(ma.SQLAlchemyAutoSchema):
+class ManagedAssetSchema(ReentrantAutoSchema):
     """The customer-bounded asset registry row (Manage > Assets).
 
     `client_id` and `asset_type_id` are loadable but the routes strip
