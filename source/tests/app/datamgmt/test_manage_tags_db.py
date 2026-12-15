@@ -16,12 +16,12 @@
 #  along with this program; if not, write to the Free Software Foundation,
 #  Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
-"""`add_db_tag` registers a tag that requests bring in concurrently.
+"""`add_db_tag` registers the tags of the payloads the schemas load.
 
-Two requests carrying the same new tag both miss the lookup; the loser of
-the race used to fail on the unique constraint on the title, and its whole
-request with it (#1173). The session is patched out; what is tested is the
-SQL the insert compiles to and the tag handed back.
+It is how the alert schema registers tags, where concurrent requests
+bringing the same new tag failed on the unique constraint on the title
+(#1173). The race itself is handled by `Tags.save()`, see
+tests/app/models/test_tags.py; the session is patched out here as well.
 """
 
 from unittest import TestCase
@@ -41,33 +41,25 @@ class TestAddDbTag(TestCase):
         context.push()
         self.addCleanup(context.pop)
 
-    def _add_db_tag(self, title, lookups):
+    def _add_db_tag(self, lookups, *args):
         with patch.object(Tags, 'query') as query, patch.object(module.db, 'session') as session:
             query.filter_by.return_value.first.side_effect = lookups
-            tag = module.add_db_tag(title)
+            tag = module.add_db_tag(*args)
         return tag, session
 
-    def test_an_existing_tag_is_returned_without_an_insert(self):
-        existing = Tags('known')
-
-        tag, session = self._add_db_tag('known', [existing])
-
-        self.assertIs(existing, tag)
-        session.execute.assert_not_called()
-        session.commit.assert_not_called()
+    def _inserted(self, session):
+        statement = session.execute.call_args.args[0]
+        return statement.compile(dialect=postgresql.dialect())
 
     def test_a_new_tag_skips_the_title_if_another_request_inserted_it(self):
-        _tag, session = self._add_db_tag('new', [None, Tags('new')])
-
-        statement = session.execute.call_args.args[0]
-        sql = str(statement.compile(dialect=postgresql.dialect())).lower()
-        self.assertIn('insert into tags', sql)
-        self.assertIn('on conflict (tag_title) do nothing', sql)
-        session.commit.assert_called_once()
-
-    def test_a_new_tag_returns_the_row_whichever_request_inserted_it(self):
         registered = Tags('new')
 
-        tag, _session = self._add_db_tag('new', [None, registered])
+        tag, session = self._add_db_tag([None, registered], 'new')
 
+        self.assertIn('on conflict (tag_title) do nothing', str(self._inserted(session)).lower())
         self.assertIs(registered, tag)
+
+    def test_a_new_tag_is_registered_in_its_namespace(self):
+        _tag, session = self._add_db_tag([None, Tags('new')], 'new', 'space')
+
+        self.assertEqual('space', self._inserted(session).params['tag_namespace'])

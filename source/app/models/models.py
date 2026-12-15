@@ -36,6 +36,7 @@ from sqlalchemy import create_engine
 from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import JSON
 from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import relationship
 from sqlalchemy.orm import sessionmaker
@@ -433,12 +434,26 @@ class Tags(db.Model):
         self.tag_namespace = namespace
 
     def save(self):
+        """Store the tag unless its title is taken, and return the stored one.
+
+        Use the returned tag: this instance itself never joins the session.
+        """
         existing_tag = self.get_by_title(self.tag_title)
         if existing_tag:
             return existing_tag
-        db.session.add(self)
+
+        # Concurrent requests bringing the same new tag all miss the lookup
+        # above. The insert leaves the title to whichever lands first
+        # instead of failing the others on the unique constraint (#1173).
+        db.session.execute(
+            pg_insert(Tags.__table__).values(
+                tag_title=self.tag_title,
+                tag_namespace=self.tag_namespace,
+                tag_creation_date=self.tag_creation_date,
+            ).on_conflict_do_nothing(index_elements=['tag_title'])
+        )
         db.session.commit()
-        return self
+        return self.get_by_title(self.tag_title)
 
     @classmethod
     def get_by_title(cls, tag_title):
