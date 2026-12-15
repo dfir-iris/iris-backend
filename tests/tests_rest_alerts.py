@@ -16,6 +16,7 @@
 #  along with this program; if not, write to the Free Software Foundation,
 #  Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
+from concurrent.futures import ThreadPoolExecutor
 from unittest import TestCase
 from iris import Iris
 from iris import ADMINISTRATOR_USER_IDENTIFIER
@@ -38,6 +39,12 @@ _SEVERITY_HIGH = 5
 _SEVERITY_CRITICAL = 6
 _STATUS_ASSIGNED = 3
 _STATUS_CLOSED = 6
+
+# Enough writes in flight for several to share a gevent worker of the
+# stack, which is where concurrent requests used to swap alerts (#1173).
+_CONCURRENT_WRITERS = 8
+_CONCURRENT_ALERTS = 16
+_CONCURRENT_ROUNDS = 3
 
 
 class TestsRestAlerts(TestCase):
@@ -579,6 +586,66 @@ class TestsRestAlerts(TestCase):
         }
         response = self._subject.update(f'/api/v2/alerts/{identifier}', {'alert_source_content': alert_source_content}).json()
         self.assertEqual(alert_source_content, response['alert_source_content'])
+
+    # Every write below brings a tag of its own and one shared with the
+    # other writes of its batch. Both are new, so each load registers
+    # tags: that I/O is where a request used to hand the worker over
+    # while its alert sat on the shared schema, and the shared tag is
+    # the one concurrent requests raced to insert.
+
+    def _update_alert_concurrently(self, identifier, batch):
+        body = {
+            'alert_description': f'for {identifier} in {batch}',
+            'alert_tags': f'owner:{identifier}-{batch},batch:{batch}',
+        }
+        return self._subject.update(f'/api/v2/alerts/{identifier}', body)
+
+    def _create_alert_concurrently(self, index, batch):
+        body = {
+            'alert_title': f'created {index}',
+            'alert_severity_id': _SEVERITY_MEDIUM,
+            'alert_status_id': _STATUS_ASSIGNED,
+            'alert_customer_id': IRIS_INITIAL_CUSTOMER_IDENTIFIER,
+            'alert_tags': f'created:{index}-{batch},batch:{batch}',
+        }
+        return self._subject.create(_ALERTS_URL, body)
+
+    def test_concurrent_updates_should_each_update_the_alert_they_name(self):
+        identifiers = [self._create_alert(f'alert {index}')['alert_id'] for index in range(_CONCURRENT_ALERTS)]
+
+        for batch in range(_CONCURRENT_ROUNDS):
+            with ThreadPoolExecutor(max_workers=_CONCURRENT_WRITERS) as executor:
+                responses = list(executor.map(self._update_alert_concurrently, identifiers,
+                                              [batch] * len(identifiers)))
+
+            for identifier, response in zip(identifiers, responses):
+                self.assertEqual(200, response.status_code)
+                self.assertEqual(identifier, response.json()['alert_id'])
+            for identifier in identifiers:
+                alert = self._subject.get(f'/api/v2/alerts/{identifier}').json()
+                self.assertEqual(f'for {identifier} in {batch}', alert['alert_description'])
+                self.assertEqual(f'owner:{identifier}-{batch},batch:{batch}', alert['alert_tags'])
+
+    def test_concurrent_creates_should_not_overwrite_the_alerts_being_updated(self):
+        identifiers = [self._create_alert(f'alert {index}')['alert_id'] for index in range(_CONCURRENT_ALERTS)]
+
+        with ThreadPoolExecutor(max_workers=_CONCURRENT_WRITERS) as executor:
+            writes = []
+            for index, identifier in enumerate(identifiers):
+                writes.append(executor.submit(self._create_alert_concurrently, index, 'mixed'))
+                writes.append(executor.submit(self._update_alert_concurrently, identifier, 'mixed'))
+            creates = [write.result() for write in writes[0::2]]
+            updates = [write.result() for write in writes[1::2]]
+
+        self.assertEqual([201] * len(creates), [response.status_code for response in creates])
+        self.assertEqual([200] * len(updates), [response.status_code for response in updates])
+        created_identifiers = {response.json()['alert_id'] for response in creates}
+        self.assertEqual(len(creates), len(created_identifiers))
+        self.assertFalse(created_identifiers & set(identifiers))
+        for index, identifier in enumerate(identifiers):
+            alert = self._subject.get(f'/api/v2/alerts/{identifier}').json()
+            self.assertEqual(f'alert {index}', alert['alert_title'])
+            self.assertEqual(f'for {identifier} in mixed', alert['alert_description'])
 
     def test_create_alert_should_return_asset_name_when_we_add_asset(self):
         asset_name = 'My super asset'

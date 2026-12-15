@@ -16,9 +16,11 @@
 #  along with this program; if not, write to the Free Software Foundation,
 #  Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
+import datetime
 from functools import reduce
 
 from sqlalchemy import and_
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from flask_sqlalchemy.pagination import Pagination
 
 from app.db import db
@@ -110,14 +112,12 @@ def register_db_tags_from_string(tags_value):
 
 def add_db_tag(tag_title, tag_namespace=None):
     """
-    Adds a tag to the database.
+    Adds a tag to the database, unless a tag with that title exists.
 
     :param tag_title: Tag title
     :param tag_namespace: Tag namespace
-    :return: Tag ID
+    :return: The tag
     """
-
-    tag = Tags(tag_title=tag_title, namespace=tag_namespace)
 
     try:
         # Only add the tag if it doesn't already exist
@@ -125,11 +125,20 @@ def add_db_tag(tag_title, tag_namespace=None):
         if existing_tag:
             return existing_tag
 
-        tag.save()
+        # Concurrent requests bringing the same new tag all miss the lookup
+        # above. The insert leaves the title to whichever lands first
+        # instead of failing the others on the unique constraint (#1173).
+        db.session.execute(
+            pg_insert(Tags.__table__).values(
+                tag_title=tag_title,
+                tag_namespace=tag_namespace,
+                tag_creation_date=datetime.datetime.now(),
+            ).on_conflict_do_nothing(index_elements=['tag_title'])
+        )
         db.session.commit()
 
     except Exception as e:
         logger.exception(f"Failed to add tag: {e}")
         raise e
 
-    return tag
+    return Tags.query.filter_by(tag_title=tag_title).first()
