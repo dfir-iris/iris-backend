@@ -20,6 +20,9 @@ Key properties verified for `_dedupe_key`:
   * A positive time_window_seconds adds a time-bucket segment (the
     function is called twice in the same second, so both calls land in
     the same bucket and produce identical keys).
+  * A dotted group_by field reads the value it names — a path into an
+    alert JSON document, or a column of the alert's related rows — not
+    the `None` a plain `getattr` on the whole path gives (#1172).
 """
 
 import hashlib
@@ -32,6 +35,10 @@ from unittest.mock import patch
 
 from app.business.cluster_rules import _apply_create_cluster
 from app.business.cluster_rules import _dedupe_key
+from app.models.alerts import Alert
+from app.models.assets import CaseAssets
+from app.models.authorization import User
+from app.models.iocs import Ioc
 
 
 # ---------------------------------------------------------------------------
@@ -153,6 +160,8 @@ class TestDedupeKey(TestCase):
         self.assertEqual(expected_hash, _dedupe_key(alert, rule))
 
     def test_multiple_group_by_fields_joined_with_pipe(self):
+        # Also pins the key text of flat fields: open clusters of existing
+        # rules must keep stacking across an upgrade.
         rule = _Rule(rule_id=42, conditions={'group_by': ['alert_customer_id', 'alert_title']})
         alert = _Alert(alert_customer_id=7, alert_title='Phishing')
         # Reconstruct what the function should build
@@ -175,6 +184,96 @@ class TestDedupeKey(TestCase):
             second = _dedupe_key(alert, rule)
 
         self.assertNotEqual(first, second)
+
+
+def _alert_with_iocs(*values):
+    alert = Alert()
+    alert.iocs.extend(Ioc(ioc_value=value) for value in values)
+    return alert
+
+
+def _alert_with_asset(name, ip):
+    alert = Alert()
+    alert.assets.append(CaseAssets(asset_name=name, asset_ip=ip))
+    return alert
+
+
+class TestDedupeKeyDottedGroupBy(TestCase):
+    """#1172: a dotted `group_by` field was handed whole to `getattr`, so
+    it read `None` on every alert and every matching alert stacked into
+    one cluster whatever its IOC, host or source content. The alerts here
+    are transient models, so related rows behave as they do in the worker.
+    """
+
+    def _key(self, alert, field):
+        return _dedupe_key(alert, _Rule(conditions={'group_by': [field]}))
+
+    def test_source_content_value_separates_alerts(self):
+        # The reporter's second attempt.
+        first = Alert(alert_source_content={'ioc_ip': '192.0.2.1'})
+        second = Alert(alert_source_content={'ioc_ip': '192.0.2.2'})
+        self.assertNotEqual(self._key(first, 'alert_source_content.ioc_ip'),
+                            self._key(second, 'alert_source_content.ioc_ip'))
+
+    def test_source_content_value_groups_equal_alerts(self):
+        first = Alert(alert_source_content={'ioc_ip': '192.0.2.1', 'rule': 'a'})
+        second = Alert(alert_source_content={'ioc_ip': '192.0.2.1', 'rule': 'b'})
+        self.assertEqual(self._key(first, 'alert_source_content.ioc_ip'),
+                         self._key(second, 'alert_source_content.ioc_ip'))
+
+    def test_context_path_walks_nested_objects_and_array_indexes(self):
+        field = 'alert_context.hits.0.host.name'
+        first = Alert(alert_context={'hits': [{'host': {'name': 'ws-01'}}]})
+        second = Alert(alert_context={'hits': [{'host': {'name': 'ws-02'}}]})
+        self.assertNotEqual(self._key(first, field), self._key(second, field))
+
+    def test_json_path_that_does_not_resolve_is_a_missing_value(self):
+        field = 'alert_context.hits.3.host'
+        short = Alert(alert_context={'hits': [{'host': 'ws-01'}]})
+        scalar = Alert(alert_context={'hits': 'ws-01'})
+        empty = Alert(alert_context=None)
+        self.assertEqual(self._key(short, field), self._key(empty, field))
+        self.assertEqual(self._key(scalar, field), self._key(empty, field))
+
+    def test_same_ioc_preset_separates_alerts_with_different_iocs(self):
+        # The reporter's repro: "Same IOC" sends `iocs.ioc_value`.
+        self.assertNotEqual(self._key(_alert_with_iocs('evil.example'), 'iocs.ioc_value'),
+                            self._key(_alert_with_iocs('other.example'), 'iocs.ioc_value'))
+
+    def test_same_ioc_preset_groups_alerts_with_the_same_iocs(self):
+        self.assertEqual(self._key(_alert_with_iocs('evil.example'), 'iocs.ioc_value'),
+                         self._key(_alert_with_iocs('evil.example'), 'iocs.ioc_value'))
+
+    def test_ioc_key_ignores_attach_order_and_repeats(self):
+        attached = _alert_with_iocs('a.example', 'b.example')
+        reattached = _alert_with_iocs('b.example', 'a.example', 'b.example')
+        self.assertEqual(self._key(attached, 'iocs.ioc_value'),
+                         self._key(reattached, 'iocs.ioc_value'))
+
+    def test_alerts_without_iocs_group_apart_from_alerts_with_one(self):
+        self.assertEqual(self._key(Alert(), 'iocs.ioc_value'),
+                         self._key(Alert(), 'iocs.ioc_value'))
+        self.assertNotEqual(self._key(Alert(), 'iocs.ioc_value'),
+                            self._key(_alert_with_iocs('evil.example'), 'iocs.ioc_value'))
+
+    def test_host_and_ip_presets_separate_alerts(self):
+        first = _alert_with_asset('ws-01', '10.0.0.1')
+        second = _alert_with_asset('ws-02', '10.0.0.2')
+        for field in ('assets.asset_name', 'assets.asset_ip'):
+            with self.subTest(field=field):
+                self.assertNotEqual(self._key(first, field), self._key(second, field))
+
+    def test_many_to_one_relationship_column_is_read(self):
+        first = Alert(owner=User('alice', 'Alice', 'a@example.org', 'h1', True))
+        second = Alert(owner=User('bob', 'Bob', 'b@example.org', 'h2', True))
+        self.assertNotEqual(self._key(first, 'owner.user'), self._key(second, 'owner.user'))
+
+    def test_restricted_user_fields_are_not_read(self):
+        # Conditions refuse these fields; a group_by path must not be a
+        # way round that, even hashed.
+        first = Alert(owner=User('alice', 'Alice', 'a@example.org', 'hash-1', True))
+        second = Alert(owner=User('alice', 'Alice', 'a@example.org', 'hash-2', True))
+        self.assertEqual(self._key(first, 'owner.password'), self._key(second, 'owner.password'))
 
 
 class _ClusterRule:
