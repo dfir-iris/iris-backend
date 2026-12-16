@@ -119,6 +119,30 @@ class TestDedupeKey(TestCase):
                 rule = _Rule(conditions={'group_by': [field]})
                 self.assertNotEqual(_dedupe_key(first, rule), _dedupe_key(second, rule))
 
+    def test_grouping_by_asset_name_and_ip_uses_independent_sets(self):
+        rule = _Rule(conditions={'group_by': ['assets.asset_name', 'assets.asset_ip']})
+        original = _Alert(assets=[
+            SimpleNamespace(asset_name='host-a', asset_ip='192.0.2.10'),
+            SimpleNamespace(asset_name='host-b', asset_ip='192.0.2.20'),
+        ])
+        swapped_ips = _Alert(assets=[
+            SimpleNamespace(asset_name='host-a', asset_ip='192.0.2.20'),
+            SimpleNamespace(asset_name='host-b', asset_ip='192.0.2.10'),
+        ])
+        changed_ip = _Alert(assets=[
+            SimpleNamespace(asset_name='host-a', asset_ip='192.0.2.30'),
+            SimpleNamespace(asset_name='host-b', asset_ip='192.0.2.20'),
+        ])
+        changed_name = _Alert(assets=[
+            SimpleNamespace(asset_name='host-c', asset_ip='192.0.2.10'),
+            SimpleNamespace(asset_name='host-b', asset_ip='192.0.2.20'),
+        ])
+
+        key = _dedupe_key(original, rule)
+        self.assertEqual(key, _dedupe_key(swapped_ips, rule))
+        self.assertNotEqual(key, _dedupe_key(changed_ip, rule))
+        self.assertNotEqual(key, _dedupe_key(changed_name, rule))
+
     def test_source_content_group_reads_nested_values(self):
         rule = _Rule(conditions={'group_by': ['alert_source_content.details.0.ioc_ip']})
         first = _Alert(alert_source_content={'details': [{'ioc_ip': '192.0.2.10'}]})
