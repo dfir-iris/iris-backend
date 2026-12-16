@@ -17,6 +17,7 @@
 #  Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 import hashlib
+import json
 from datetime import datetime
 from datetime import timedelta
 from typing import List
@@ -212,6 +213,33 @@ def _rule_matches_alert(rule: ClusterRule, alert_id: int) -> bool:
         return False
 
 
+def _group_value(alert: Alert, field: str):
+    root, separator, path = field.partition('.')
+    if not separator:
+        return getattr(alert, field, None)
+
+    if field in ('iocs.ioc_value', 'assets.asset_name', 'assets.asset_ip'):
+        values = {getattr(item, path) for item in getattr(alert, root, ())}
+        values.discard(None)
+        return sorted(values) if values else None
+
+    if root not in ('alert_context', 'alert_source_content', 'modification_history'):
+        return None
+
+    value = getattr(alert, root, None)
+    for part in path.split('.'):
+        if isinstance(value, dict):
+            value = value.get(part)
+        elif isinstance(value, list) and part.isdecimal():
+            try:
+                value = value[int(part)]
+            except (IndexError, ValueError):
+                return None
+        else:
+            return None
+    return value
+
+
 def _dedupe_key(alert: Alert, rule: ClusterRule) -> str:
     """Deterministic key from the rule's `group_by` fields on the alert plus
     the rule id and a time bucket. Alerts landing in the same bucket + same
@@ -224,7 +252,10 @@ def _dedupe_key(alert: Alert, rule: ClusterRule) -> str:
 
     key_parts = [str(rule.rule_id)]
     for field in group_by:
-        key_parts.append(f'{field}={getattr(alert, field, None)}')
+        value = _group_value(alert, field)
+        if '.' in field and value is not None:
+            value = json.dumps(value, sort_keys=True)
+        key_parts.append(f'{field}={value}')
     if time_window and time_window > 0:
         now = datetime.utcnow()
         bucket = int(now.timestamp() // time_window)
