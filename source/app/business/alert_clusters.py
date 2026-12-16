@@ -253,8 +253,14 @@ def alert_clusters_update(cluster: AlertCluster, changes: dict) -> AlertCluster:
     # actually move so re-saving the same status doesn't spam alert
     # history. `Escalated` is intentionally not in the mapping — the
     # escalate/merge flows set alert status themselves.
-    if status_changed and cluster.status is not None:
-        _propagate_status_to_alerts(cluster, cluster.status.status_name)
+    # The status is looked up by id rather than read off `cluster.status`:
+    # setting `cluster_status_id` leaves an already-loaded relationship on
+    # the old status until the commit (`alert_clusters_close` loads it), so
+    # the alerts got the old status' mapping instead of the new one.
+    if status_changed:
+        new_status = AlertClusterStatus.query.filter_by(status_id=cluster.cluster_status_id).first()
+        if new_status is not None:
+            _propagate_status_to_alerts(cluster, new_status.status_name)
     db.session.commit()
     track_activity(f'updated alert cluster #{cluster.cluster_id}', ctx_less=True)
     _enqueue_flow_evaluation(cluster.cluster_id)
