@@ -37,6 +37,13 @@ def _alert_body():
     }
 
 
+def _alert_body_with(iocs=(), assets=()):
+    body = _alert_body()
+    body['alert_iocs'] = [{'ioc_value': value, 'ioc_tlp_id': 1, 'ioc_type_id': 2} for value in iocs]
+    body['alert_assets'] = [{'asset_type_id': 1, 'asset_name': name} for name in assets]
+    return body
+
+
 def _cluster_body(**overrides):
     body = {
         'cluster_title': 'Test cluster',
@@ -138,6 +145,90 @@ class TestsRestAlertClusters(TestCase):
             f'/api/v2/alert-clusters/{cluster["cluster_id"]}/escalate', {}
         )
         self.assertEqual(400, response.status_code)
+
+    def _create_cluster_of(self, *alert_bodies):
+        """Open a cluster holding one alert per body.
+
+        Returns the cluster identifier and the created alerts."""
+        alerts = [self._subject.create('/api/v2/alerts', body).json() for body in alert_bodies]
+        cluster = self._subject.create('/api/v2/alert-clusters', _cluster_body()).json()
+        self._subject.create(
+            f'/api/v2/alert-clusters/{cluster["cluster_id"]}/alerts',
+            {'alert_ids': [alert['alert_id'] for alert in alerts]}
+        )
+        return cluster['cluster_id'], alerts
+
+    def _get_case_observables(self, case_identifier):
+        iocs = self._subject.get(f'/api/v2/cases/{case_identifier}/iocs').json()['data']
+        assets = self._subject.get(f'/api/v2/cases/{case_identifier}/assets').json()['data']
+        return iocs, assets
+
+    # Every alert carried its own copy of the shared IOC/asset, and the
+    # escalation imported each copy, so the case listed them once per alert.
+    def test_escalate_should_import_an_ioc_shared_by_several_alerts_once(self):
+        cluster_identifier, _ = self._create_cluster_of(_alert_body_with(iocs=['evil.example']),
+                                                        _alert_body_with(iocs=['evil.example']))
+        case = self._subject.create(f'/api/v2/alert-clusters/{cluster_identifier}/escalate', {}).json()
+
+        iocs, _ = self._get_case_observables(case['case_id'])
+        self.assertEqual(['evil.example'], [ioc['ioc_value'] for ioc in iocs])
+
+    def test_escalate_should_import_an_asset_shared_by_several_alerts_once(self):
+        cluster_identifier, _ = self._create_cluster_of(_alert_body_with(assets=['WKS-042']),
+                                                        _alert_body_with(assets=['WKS-042']))
+        case = self._subject.create(f'/api/v2/alert-clusters/{cluster_identifier}/escalate', {}).json()
+
+        _, assets = self._get_case_observables(case['case_id'])
+        self.assertEqual(['WKS-042'], [asset['asset_name'] for asset in assets])
+
+    def test_escalate_should_link_a_shared_asset_to_the_iocs_of_every_alert(self):
+        cluster_identifier, _ = self._create_cluster_of(_alert_body_with(iocs=['one.example'], assets=['WKS-042']),
+                                                        _alert_body_with(iocs=['two.example'], assets=['WKS-042']))
+        case = self._subject.create(f'/api/v2/alert-clusters/{cluster_identifier}/escalate', {}).json()
+
+        iocs, assets = self._get_case_observables(case['case_id'])
+        asset = self._subject.get(f'/api/v2/cases/{case["case_id"]}/assets/{assets[0]["asset_id"]}').json()
+        self.assertCountEqual([ioc['ioc_id'] for ioc in iocs], [link['ioc_id'] for link in asset['iocs']])
+
+    def test_escalate_should_import_only_the_selected_iocs_and_assets(self):
+        cluster_identifier, alerts = self._create_cluster_of(
+            _alert_body_with(iocs=['kept.example', 'dropped.example'], assets=['kept', 'dropped'])
+        )
+        kept_ioc = next(ioc for ioc in alerts[0]['iocs'] if ioc['ioc_value'] == 'kept.example')
+        kept_asset = next(asset for asset in alerts[0]['assets'] if asset['asset_name'] == 'kept')
+        body = {
+            'iocs_import_list': [kept_ioc['ioc_uuid']],
+            'assets_import_list': [kept_asset['asset_uuid']],
+        }
+        case = self._subject.create(f'/api/v2/alert-clusters/{cluster_identifier}/escalate', body).json()
+
+        iocs, assets = self._get_case_observables(case['case_id'])
+        self.assertEqual(['kept.example'], [ioc['ioc_value'] for ioc in iocs])
+        self.assertEqual(['kept'], [asset['asset_name'] for asset in assets])
+
+    def test_escalate_should_return_400_when_an_import_list_is_not_a_list(self):
+        cluster_identifier, _ = self._create_cluster_of(_alert_body_with(iocs=['evil.example']))
+        response = self._subject.create(f'/api/v2/alert-clusters/{cluster_identifier}/escalate',
+                                        {'iocs_import_list': 'evil.example'})
+        self.assertEqual(400, response.status_code)
+
+    def test_merge_should_import_only_the_selected_iocs_and_assets(self):
+        case_identifier = self._subject.create_dummy_case()
+        cluster_identifier, alerts = self._create_cluster_of(
+            _alert_body_with(iocs=['kept.example', 'dropped.example'], assets=['kept', 'dropped'])
+        )
+        kept_ioc = next(ioc for ioc in alerts[0]['iocs'] if ioc['ioc_value'] == 'kept.example')
+        kept_asset = next(asset for asset in alerts[0]['assets'] if asset['asset_name'] == 'kept')
+        body = {
+            'target_case_id': case_identifier,
+            'iocs_import_list': [kept_ioc['ioc_uuid']],
+            'assets_import_list': [kept_asset['asset_uuid']],
+        }
+        self._subject.create(f'/api/v2/alert-clusters/{cluster_identifier}/merge', body)
+
+        iocs, assets = self._get_case_observables(case_identifier)
+        self.assertEqual(['kept.example'], [ioc['ioc_value'] for ioc in iocs])
+        self.assertEqual(['kept'], [asset['asset_name'] for asset in assets])
 
     def test_list_clusters_filters_by_customer(self):
         self._subject.create('/api/v2/alert-clusters', _cluster_body(cluster_title='A'))
