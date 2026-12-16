@@ -39,6 +39,8 @@ _SEVERITY_HIGH = 5
 _SEVERITY_CRITICAL = 6
 _STATUS_ASSIGNED = 3
 _STATUS_CLOSED = 6
+# Seeded by `create_safe_analysis_status`, after 'Unspecified' and 'To be done'.
+_ANALYSIS_STATUS_STARTED = 3
 
 # Enough writes in flight for several to share a gevent worker of the
 # stack, which is where concurrent requests used to swap alerts (#1173).
@@ -331,6 +333,63 @@ class TestsRestAlerts(TestCase):
         assets = self._subject.get(f'/api/v2/cases/{case["case_id"]}/assets').json()['data']
         self.assertEqual(['evil.example'], [ioc['ioc_value'] for ioc in iocs])
         self.assertEqual(['kept'], [asset['asset_name'] for asset in assets])
+
+    def _import_everything_of(self, *alerts):
+        return {
+            'iocs_import_list': [ioc['ioc_uuid'] for alert in alerts for ioc in alert['iocs']],
+            'assets_import_list': [asset['asset_uuid'] for alert in alerts for asset in alert['assets']],
+        }
+
+    def _escalate_alert_into_a_case(self):
+        """Escalate an alert with an IOC and two assets, importing them all.
+
+        Returns the alert and the identifier of the case it was escalated to."""
+        alert = self._create_alert_with_ioc_and_assets()
+        body = {'case_title': 'first', **self._import_everything_of(alert)}
+        case = self._subject.create(f'/api/v2/alerts/escalate/{alert["alert_id"]}', body).json()
+        return alert, case['case_id']
+
+    def _batch_escalate(self, *alerts):
+        body = {
+            'alert_ids': ','.join(str(alert['alert_id']) for alert in alerts),
+            'case_title': 'second',
+            **self._import_everything_of(*alerts),
+        }
+        return self._subject.create('/api/v2/alerts/batch/escalate', body).json()['case_id']
+
+    def _get_case_observables(self, case_identifier):
+        iocs = self._subject.get(f'/api/v2/cases/{case_identifier}/iocs').json()['data']
+        assets = self._subject.get(f'/api/v2/cases/{case_identifier}/assets').json()['data']
+        return sorted(ioc['ioc_value'] for ioc in iocs), sorted(asset['asset_name'] for asset in assets)
+
+    # Escalating an alert alone imports a copy of an IOC or asset that is
+    # already in a case; escalating it with others moved it out of that case.
+    def test_batch_escalate_should_leave_the_iocs_and_assets_already_in_another_case_there(self):
+        alert, first_case = self._escalate_alert_into_a_case()
+
+        self._batch_escalate(alert, self._create_alert('other'))
+
+        self.assertEqual((['evil.example'], ['dropped', 'kept']), self._get_case_observables(first_case))
+
+    def test_batch_escalate_should_import_a_copy_of_the_iocs_and_assets_already_in_another_case(self):
+        alert, _ = self._escalate_alert_into_a_case()
+
+        second_case = self._batch_escalate(alert, self._create_alert('other'))
+
+        self.assertEqual((['evil.example'], ['dropped', 'kept']), self._get_case_observables(second_case))
+
+    def test_batch_escalate_should_not_reset_the_analysis_status_of_an_asset_in_another_case(self):
+        alert, first_case = self._escalate_alert_into_a_case()
+        asset = self._subject.get(f'/api/v2/cases/{first_case}/assets').json()['data'][0]
+        self._subject.update(f'/api/v2/cases/{first_case}/assets/{asset["asset_id"]}',
+                             {'asset_type_id': 1, 'asset_name': asset['asset_name'],
+                              'analysis_status_id': _ANALYSIS_STATUS_STARTED})
+
+        self._batch_escalate(alert)
+
+        assets = self._subject.get(f'/api/v2/cases/{first_case}/assets').json()['data']
+        self.assertEqual([_ANALYSIS_STATUS_STARTED],
+                         [other['analysis_status_id'] for other in assets if other['asset_id'] == asset['asset_id']])
 
     def test_create_customer_should_return_400_when_user_has_customer_alert_right(self):
         group_identifier = self._subject.create_dummy_group([IRIS_PERMISSION_ALERTS_WRITE])

@@ -212,6 +212,25 @@ class TestsRestAlertClusters(TestCase):
                                         {'iocs_import_list': 'evil.example'})
         self.assertEqual(400, response.status_code)
 
+    # Escalating a cluster moved the IOCs and assets of an alert already
+    # escalated into another case out of that case.
+    def test_escalate_should_leave_the_iocs_and_assets_already_in_another_case_there(self):
+        alert = self._subject.create('/api/v2/alerts',
+                                     _alert_body_with(iocs=['evil.example'], assets=['WKS-042'])).json()
+        first_case = self._subject.create(f'/api/v2/alerts/escalate/{alert["alert_id"]}', {
+            'iocs_import_list': [ioc['ioc_uuid'] for ioc in alert['iocs']],
+            'assets_import_list': [asset['asset_uuid'] for asset in alert['assets']],
+        }).json()
+        cluster = self._subject.create('/api/v2/alert-clusters', _cluster_body()).json()
+        self._subject.create(f'/api/v2/alert-clusters/{cluster["cluster_id"]}/alerts',
+                             {'alert_ids': [alert['alert_id']]})
+
+        self._subject.create(f'/api/v2/alert-clusters/{cluster["cluster_id"]}/escalate', {})
+
+        iocs, assets = self._get_case_observables(first_case['case_id'])
+        self.assertEqual(['evil.example'], [ioc['ioc_value'] for ioc in iocs])
+        self.assertEqual(['WKS-042'], [asset['asset_name'] for asset in assets])
+
     def test_merge_should_import_only_the_selected_iocs_and_assets(self):
         case_identifier = self._subject.create_dummy_case()
         cluster_identifier, alerts = self._create_cluster_of(
