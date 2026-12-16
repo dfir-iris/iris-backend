@@ -1074,6 +1074,21 @@ def create_case_from_alerts(alerts: List[Alert], iocs_list: Optional[List[str]],
                 if str(alert_ioc.ioc_uuid) == ioc_uuid:
                     ioc_key = (alert_ioc.ioc_type_id, alert_ioc.ioc_value)
                     if ioc_key not in case_ioc_ids:
+                        if alert_ioc.case_id is not None:
+                            # Already in another case: import a copy rather
+                            # than move it out, as `create_case_from_alert` does
+                            new_alert_ioc = deepcopy(alert_ioc)
+                            make_transient(new_alert_ioc)
+
+                            new_alert_ioc.ioc_id = None
+                            new_alert_ioc.ioc_uuid = ioc_uuid
+                            new_alert_ioc.user_id = iris_current_user.id
+                            new_alert_ioc.case_id = case.case_id
+
+                            db_create(new_alert_ioc)
+
+                            alert_ioc = new_alert_ioc
+
                         add_ioc(alert_ioc, iris_current_user.id, case.case_id)
                         case_ioc_ids[ioc_key] = alert_ioc.ioc_id
 
@@ -1086,6 +1101,20 @@ def create_case_from_alerts(alerts: List[Alert], iocs_list: Optional[List[str]],
                 if str(alert_asset.asset_uuid) == asset_uuid:
                     asset_key = (alert_asset.asset_type_id, alert_asset.asset_name)
                     if asset_key not in case_asset_ids:
+                        if alert_asset.case_id is not None:
+                            # Already in another case: import a copy rather
+                            # than move it out, as `create_case_from_alert` does
+                            new_alert_asset = deepcopy(alert_asset)
+                            make_transient(new_alert_asset)
+
+                            new_alert_asset.asset_id = None
+                            new_alert_asset.asset_uuid = asset_uuid
+
+                            db_create(new_alert_asset)
+
+                            alert_asset = new_alert_asset
+
+                        # After the copy, so the other case keeps its status
                         alert_asset.analysis_status_id = get_unspecified_analysis_status_id()
 
                         asset = create_asset(asset=alert_asset,

@@ -22,6 +22,7 @@ from typing import Optional
 
 from app.business.access_controls import access_controls_user_has_customer_access
 from app.business.alert_clusters import alert_clusters_close_resolved
+from app.business.case_templates import case_templates_check_exists
 from app.business.managed_assets import managed_assets_observe_alert
 from app.business.managed_assets import managed_assets_observe_case
 from app.db import db
@@ -634,6 +635,8 @@ def alerts_escalate(alert: Alert, iocs_import_list: Optional[list] = None,
                     import_as_event: bool = False, case_tags: Optional[str] = None,
                     case_title: Optional[str] = None,
                     case_template_id: Optional[int] = None) -> Cases:
+    case_templates_check_exists(case_template_id)
+
     escalated_id = _resolve_alert_status_id('Escalated')
     if escalated_id is not None:
         alert.alert_status_id = escalated_id
@@ -787,6 +790,8 @@ def alerts_batch_escalate(alert_ids: list,
                           case_tags: Optional[str] = None,
                           case_title: Optional[str] = None,
                           case_template_id: Optional[int] = None) -> Cases:
+    case_templates_check_exists(case_template_id)
+
     # NOTE: the legacy route marked alerts as "Merged" here (see
     # alerts_routes.py:906). Preserved verbatim to avoid altering behavior
     # in this migration; if it should be "Escalated", that's a separate fix.
