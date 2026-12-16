@@ -989,6 +989,32 @@ def _new_case_tag_titles(case: Cases, case_tags: Optional[str]) -> List[str]:
     return [title for title in _parse_case_tags(case_tags) if title not in existing_titles]
 
 
+def _alert_selection_order(uuids):
+    order = {}
+    for uid in uuids or ():
+        if isinstance(uid, str):
+            order.setdefault(uid, len(order))
+    return order
+
+
+def _selected_alert_records(records, uuid_field, selection):
+    """Keep the selection order when several rows describe the same observable."""
+    selected = [row for row in records or () if str(getattr(row, uuid_field)) in selection]
+    return sorted(selected, key=lambda row: selection[str(getattr(row, uuid_field))])
+
+
+def _alert_record_for_new_case(record):
+    """Leave a row already attached to another case and its relationships in place."""
+    if record.case_id is None:
+        return record
+
+    return type(record)(**{
+        column.name: deepcopy(getattr(record, column.name))
+        for column in record.__table__.columns
+        if not column.primary_key and column.name not in ('case_id', 'user_id', 'modification_history')
+    })
+
+
 def create_case_from_alerts(alerts: List[Alert], iocs_list: Optional[List[str]], assets_list: Optional[List[str]], case_title: str,
                             note: str, import_as_event: bool, case_tags: str, template_id: int) -> Cases:
     """
@@ -1053,35 +1079,39 @@ def create_case_from_alerts(alerts: List[Alert], iocs_list: Optional[List[str]],
 
     db.session.commit()
 
-    # Link the alert to the case
+    selected_iocs = _alert_selection_order(iocs_list)
+    selected_assets = _alert_selection_order(assets_list)
+    # Match merge_alert_in_case, but keep the ID maps local to the new case.
+    ioc_ids = {}
+    asset_ids = {}
+    iocs_by_asset = {}
+
     for alert in alerts:
         alert.cases.append(case)
 
+        # Each timeline event should reference only its own alert's selections.
         ioc_links = []
+        for ioc in _selected_alert_records(alert.iocs if selected_iocs else (), 'ioc_uuid', selected_iocs):
+            key = (ioc.ioc_value, ioc.ioc_type_id) if ioc.ioc_value else ioc.ioc_uuid
+            if key not in ioc_ids:
+                case_ioc = _alert_record_for_new_case(ioc)
+                add_ioc(case_ioc, iris_current_user.id, case.case_id)
+                ioc_ids[key] = case_ioc.ioc_id
+            ioc_links.append(ioc_ids[key])
+        ioc_links = list(dict.fromkeys(ioc_links))
+
         asset_links = []
-
-        # Add the IOCs to the case
-        for ioc_uuid in iocs_list or []:
-            for alert_ioc in alert.iocs:
-                if str(alert_ioc.ioc_uuid) == ioc_uuid:
-
-                    add_ioc(alert_ioc, iris_current_user.id, case.case_id)
-                    ioc_links.append(alert_ioc.ioc_id)
-
-        # Add the assets to the case
-        for asset_uuid in assets_list or []:
-            for alert_asset in alert.assets:
-                if str(alert_asset.asset_uuid) == asset_uuid:
-                    alert_asset.analysis_status_id = get_unspecified_analysis_status_id()
-
-                    asset = create_asset(asset=alert_asset,
-                                         caseid=case.case_id,
-                                         user_id=iris_current_user.id
-                                         )
-                    asset.asset_uuid = alert_asset.asset_uuid
-
-                    set_ioc_links(ioc_links, asset.asset_id)
-                    asset_links.append(asset.asset_id)
+        for asset in _selected_alert_records(alert.assets if selected_assets else (), 'asset_uuid', selected_assets):
+            key = (asset.asset_name, asset.asset_type_id) if asset.asset_name else asset.asset_uuid
+            if key not in asset_ids:
+                case_asset = _alert_record_for_new_case(asset)
+                case_asset.analysis_status_id = get_unspecified_analysis_status_id()
+                created = create_asset(asset=case_asset, caseid=case.case_id, user_id=iris_current_user.id)
+                asset_ids[key] = created.asset_id
+            asset_links.append(asset_ids[key])
+        asset_links = list(dict.fromkeys(asset_links))
+        for asset_id in asset_links:
+            iocs_by_asset.setdefault(asset_id, set()).update(ioc_links)
 
         # Add event to timeline
         if import_as_event:
@@ -1116,6 +1146,10 @@ def create_case_from_alerts(alerts: List[Alert], iocs_list: Optional[List[str]],
             update_event_assets(event.event_id, case.case_id, asset_links, ioc_links, False)
 
             update_event_iocs(event.event_id, case.case_id, ioc_links)
+
+    # set_ioc_links replaces all links. Write the union once per shared asset.
+    for asset_id, linked_iocs in iocs_by_asset.items():
+        set_ioc_links(list(linked_iocs), asset_id)
 
     if template_id is not None and template_id != 0 and template_id != '':
         case, _ = case_template_post_modifier(case, template_id)
