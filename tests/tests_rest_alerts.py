@@ -391,6 +391,42 @@ class TestsRestAlerts(TestCase):
         self.assertEqual([_ANALYSIS_STATUS_STARTED],
                          [other['analysis_status_id'] for other in assets if other['asset_id'] == asset['asset_id']])
 
+    def test_escalate_alert_should_return_400_when_the_case_template_does_not_exist(self):
+        alert = self._create_alert('title')
+        response = self._subject.create(f'/api/v2/alerts/escalate/{alert["alert_id"]}',
+                                        {'case_template_id': _IDENTIFIER_FOR_NONEXISTENT_OBJECT})
+        self.assertEqual(400, response.status_code)
+
+    def test_escalate_alert_should_leave_the_alert_as_it_was_when_the_case_template_does_not_exist(self):
+        alert = self._create_alert('title')
+        self._subject.create(f'/api/v2/alerts/escalate/{alert["alert_id"]}',
+                             {'case_template_id': _IDENTIFIER_FOR_NONEXISTENT_OBJECT})
+        alert = self._subject.get(f'/api/v2/alerts/{alert["alert_id"]}').json()
+        self.assertEqual(_STATUS_ASSIGNED, alert['alert_status_id'])
+        self.assertEqual([], alert['cases'])
+
+    def test_escalate_alert_should_return_400_when_the_case_template_identifier_is_not_a_number(self):
+        alert = self._create_alert('title')
+        response = self._subject.create(f'/api/v2/alerts/escalate/{alert["alert_id"]}',
+                                        {'case_template_id': 'ransomware'})
+        self.assertEqual(400, response.status_code)
+
+    def test_batch_escalate_should_return_400_when_the_case_template_does_not_exist(self):
+        alert = self._create_alert('title')
+        response = self._subject.create('/api/v2/alerts/batch/escalate',
+                                        {'alert_ids': str(alert['alert_id']),
+                                         'case_template_id': _IDENTIFIER_FOR_NONEXISTENT_OBJECT})
+        self.assertEqual(400, response.status_code)
+
+    def test_batch_escalate_should_leave_the_alerts_as_they_were_when_the_case_template_does_not_exist(self):
+        alert = self._create_alert('title')
+        self._subject.create('/api/v2/alerts/batch/escalate',
+                             {'alert_ids': str(alert['alert_id']),
+                              'case_template_id': _IDENTIFIER_FOR_NONEXISTENT_OBJECT})
+        alert = self._subject.get(f'/api/v2/alerts/{alert["alert_id"]}').json()
+        self.assertEqual(_STATUS_ASSIGNED, alert['alert_status_id'])
+        self.assertEqual([], alert['cases'])
+
     def test_create_customer_should_return_400_when_user_has_customer_alert_right(self):
         group_identifier = self._subject.create_dummy_group([IRIS_PERMISSION_ALERTS_WRITE])
         user = self._subject.create_dummy_user()

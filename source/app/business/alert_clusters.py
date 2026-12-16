@@ -23,6 +23,7 @@ from typing import Optional
 
 from app.blueprints.iris_user import iris_current_user
 from app.business.access_controls import access_controls_user_has_customer_access
+from app.business.case_templates import case_templates_check_exists
 from app.datamgmt.alerts.alerts_db import create_case_from_alerts
 from app.datamgmt.alerts.alerts_db import merge_alert_in_case
 from app.datamgmt.case.case_db import get_case
@@ -418,6 +419,7 @@ def alert_cluster_escalate_to_case(cluster: AlertCluster, template_id: Optional[
         raise BusinessProcessingError('Alert cluster already escalated to a case')
     if not cluster.alerts:
         raise BusinessProcessingError('Cannot escalate a cluster with no alerts')
+    case_templates_check_exists(template_id)
 
     # `create_case_from_alerts` matches IOCs/assets by UUID, not id.
     # Passing numeric ids here silently drops every IOC/asset from the

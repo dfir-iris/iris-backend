@@ -212,6 +212,31 @@ class TestsRestAlertClusters(TestCase):
                                         {'iocs_import_list': 'evil.example'})
         self.assertEqual(400, response.status_code)
 
+    # `case_template_post_modifier` returns no case for an unknown template,
+    # which the escalation then dereferenced: 500, with the case already made.
+    def test_escalate_should_return_400_when_the_case_template_does_not_exist(self):
+        cluster_identifier, _ = self._create_cluster_of(_alert_body())
+        response = self._subject.create(f'/api/v2/alert-clusters/{cluster_identifier}/escalate',
+                                        {'template_id': _IDENTIFIER_FOR_NONEXISTENT_OBJECT})
+        self.assertEqual(400, response.status_code)
+
+    def test_escalate_should_leave_the_cluster_open_when_the_case_template_does_not_exist(self):
+        cluster_identifier, _ = self._create_cluster_of(_alert_body())
+        self._subject.create(f'/api/v2/alert-clusters/{cluster_identifier}/escalate',
+                             {'template_id': _IDENTIFIER_FOR_NONEXISTENT_OBJECT})
+        self.assertEqual(_OPEN_STATUS_ID, self._get_cluster_status(cluster_identifier))
+
+    def test_escalate_should_apply_the_case_template(self):
+        template = self._subject.create('/api/v2/manage/case-templates',
+                                        {'name': 'phishing', 'title_prefix': '[PHISH]'}).json()
+        self.addCleanup(self._subject.delete, f'/api/v2/manage/case-templates/{template["id"]}')
+        cluster_identifier, _ = self._create_cluster_of(_alert_body())
+
+        case = self._subject.create(f'/api/v2/alert-clusters/{cluster_identifier}/escalate',
+                                    {'case_title': 'escalated', 'template_id': template['id']}).json()
+        case = self._subject.get(f'/api/v2/cases/{case["case_id"]}').json()
+        self.assertIn('[PHISH]', case['case_name'])
+
     # Escalating a cluster moved the IOCs and assets of an alert already
     # escalated into another case out of that case.
     def test_escalate_should_leave_the_iocs_and_assets_already_in_another_case_there(self):
