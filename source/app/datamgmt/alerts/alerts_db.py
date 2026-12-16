@@ -1053,6 +1053,14 @@ def create_case_from_alerts(alerts: List[Alert], iocs_list: Optional[List[str]],
 
     db.session.commit()
 
+    # Alerts escalated together often carry the same indicators. Each
+    # distinct IOC (type, value) and asset (type, name) becomes a single
+    # case row, the first alert's; later alerts link to that row instead
+    # of adding a copy. Same keys as `merge_alert_in_case`.
+    case_ioc_ids = {}
+    case_asset_ids = {}
+    asset_ioc_links = {}
+
     # Link the alert to the case
     for alert in alerts:
         alert.cases.append(case)
@@ -1064,24 +1072,38 @@ def create_case_from_alerts(alerts: List[Alert], iocs_list: Optional[List[str]],
         for ioc_uuid in iocs_list or []:
             for alert_ioc in alert.iocs:
                 if str(alert_ioc.ioc_uuid) == ioc_uuid:
+                    ioc_key = (alert_ioc.ioc_type_id, alert_ioc.ioc_value)
+                    if ioc_key not in case_ioc_ids:
+                        add_ioc(alert_ioc, iris_current_user.id, case.case_id)
+                        case_ioc_ids[ioc_key] = alert_ioc.ioc_id
 
-                    add_ioc(alert_ioc, iris_current_user.id, case.case_id)
-                    ioc_links.append(alert_ioc.ioc_id)
+                    if case_ioc_ids[ioc_key] not in ioc_links:
+                        ioc_links.append(case_ioc_ids[ioc_key])
 
         # Add the assets to the case
         for asset_uuid in assets_list or []:
             for alert_asset in alert.assets:
                 if str(alert_asset.asset_uuid) == asset_uuid:
-                    alert_asset.analysis_status_id = get_unspecified_analysis_status_id()
+                    asset_key = (alert_asset.asset_type_id, alert_asset.asset_name)
+                    if asset_key not in case_asset_ids:
+                        alert_asset.analysis_status_id = get_unspecified_analysis_status_id()
 
-                    asset = create_asset(asset=alert_asset,
-                                         caseid=case.case_id,
-                                         user_id=iris_current_user.id
-                                         )
-                    asset.asset_uuid = alert_asset.asset_uuid
+                        asset = create_asset(asset=alert_asset,
+                                             caseid=case.case_id,
+                                             user_id=iris_current_user.id
+                                             )
+                        asset.asset_uuid = alert_asset.asset_uuid
+                        case_asset_ids[asset_key] = asset.asset_id
 
-                    set_ioc_links(ioc_links, asset.asset_id)
-                    asset_links.append(asset.asset_id)
+                    asset_id = case_asset_ids[asset_key]
+
+                    # `set_ioc_links` replaces the asset's links, so keep
+                    # those of the earlier alerts that share the asset.
+                    asset_ioc_links.setdefault(asset_id, set()).update(ioc_links)
+                    set_ioc_links(list(asset_ioc_links[asset_id]), asset_id)
+
+                    if asset_id not in asset_links:
+                        asset_links.append(asset_id)
 
         # Add event to timeline
         if import_as_event:

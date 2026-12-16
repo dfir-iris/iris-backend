@@ -18,6 +18,7 @@
 
 from datetime import datetime
 from typing import Iterable
+from typing import List
 from typing import Optional
 
 from app.blueprints.iris_user import iris_current_user
@@ -387,13 +388,32 @@ def alert_cluster_remove_alert(cluster: AlertCluster, alert_id: int) -> AlertClu
     return cluster
 
 
+def _cluster_iocs_import_list(cluster: AlertCluster, selected: Optional[List[str]]) -> List[str]:
+    # No selection means every IOC of every alert, which is what the
+    # cluster endpoints did before they accepted one.
+    if selected is not None:
+        return selected
+    return [str(i.ioc_uuid) for a in cluster.alerts for i in (a.iocs or [])]
+
+
+def _cluster_assets_import_list(cluster: AlertCluster, selected: Optional[List[str]]) -> List[str]:
+    if selected is not None:
+        return selected
+    return [str(a2.asset_uuid) for a in cluster.alerts for a2 in (a.assets or [])]
+
+
 def alert_cluster_escalate_to_case(cluster: AlertCluster, template_id: Optional[int] = None,
                                    case_title: Optional[str] = None, note: Optional[str] = None,
-                                   import_as_event: bool = False, case_tags: str = ''):
+                                   import_as_event: bool = False, case_tags: str = '',
+                                   iocs_import_list: Optional[List[str]] = None,
+                                   assets_import_list: Optional[List[str]] = None):
     """Escalate the cluster to a case. Reuses `create_case_from_alerts` so the
     case gets all member alerts linked (plus their IOCs/assets), which is what
     the existing alerts-to-case flow already does. Idempotent-ish: re-escalating
-    a linked cluster raises, callers should check `cluster_case_id` first."""
+    a linked cluster raises, callers should check `cluster_case_id` first.
+
+    `iocs_import_list` / `assets_import_list` are the UUIDs to import; None
+    imports everything."""
     if cluster.cluster_case_id is not None:
         raise BusinessProcessingError('Alert cluster already escalated to a case')
     if not cluster.alerts:
@@ -405,8 +425,8 @@ def alert_cluster_escalate_to_case(cluster: AlertCluster, template_id: Optional[
     # behaviour we're fixing alongside the ACL grant below.
     case = create_case_from_alerts(
         alerts=list(cluster.alerts),
-        iocs_list=[str(i.ioc_uuid) for a in cluster.alerts for i in (a.iocs or [])],
-        assets_list=[str(a2.asset_uuid) for a in cluster.alerts for a2 in (a.assets or [])],
+        iocs_list=_cluster_iocs_import_list(cluster, iocs_import_list),
+        assets_list=_cluster_assets_import_list(cluster, assets_import_list),
         case_title=case_title or cluster.cluster_title,
         note=note or cluster.cluster_description or '',
         import_as_event=import_as_event,
@@ -452,12 +472,15 @@ def alert_cluster_escalate_to_case(cluster: AlertCluster, template_id: Optional[
 
 def alert_cluster_merge_to_case(cluster: AlertCluster, target_case_id: int,
                                 note: Optional[str] = None, import_as_event: bool = False,
-                                case_tags: str = ''):
+                                case_tags: str = '',
+                                iocs_import_list: Optional[List[str]] = None,
+                                assets_import_list: Optional[List[str]] = None):
     """Merge a cluster's alerts into an already-existing case. Analogous to
     the alerts-to-existing-case merge flow (`alerts_routes.py:667`), but
     fanned out across every alert on the cluster: each alert links to the
     target case, its selected IOCs/assets get imported, and the cluster
-    is marked Escalated + backpointed to the target case.
+    is marked Escalated + backpointed to the target case. As for escalate,
+    a None import list imports everything.
 
     Same guardrails as escalate: re-merging a linked cluster raises, and
     a cluster with no alerts has nothing to merge. The caller is
@@ -480,13 +503,17 @@ def alert_cluster_merge_to_case(cluster: AlertCluster, target_case_id: int,
     # Import every alert's IOCs and assets into the case. `merge_alert_in_case`
     # dedupes by (value,type) for IOCs and (name,type) for assets so
     # re-merging alerts that share indicators doesn't create duplicates.
+    # Each alert only imports the UUIDs it carries, so the cluster-wide
+    # lists can be handed to every alert as they are.
+    iocs_list = _cluster_iocs_import_list(cluster, iocs_import_list)
+    assets_list = _cluster_assets_import_list(cluster, assets_import_list)
     alerts_snapshot = list(cluster.alerts)
     for alert in alerts_snapshot:
         merge_alert_in_case(
             alert=alert,
             case=case,
-            iocs_list=[str(i.ioc_uuid) for i in (alert.iocs or [])],
-            assets_list=[str(a.asset_uuid) for a in (alert.assets or [])],
+            iocs_list=iocs_list,
+            assets_list=assets_list,
             note=note or cluster.cluster_description or '',
             import_as_event=import_as_event,
             case_tags=case_tags,
