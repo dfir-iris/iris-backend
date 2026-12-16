@@ -85,7 +85,7 @@ def alerts_search(start_date, end_date, source_start_date, source_end_date, titl
                   status, severity, owner, source, tags, case_identifier, customer_identifier, classification, alert_identifiers,
                   assets, iocs, resolution_status, source_reference, custom_conditions, user_identifier_filter, page, per_page, sort,
                   cluster_identifier=None, order_by=None, query=None, query_user_identifier=None,
-                  include_observables=True):
+                  include_observables=True, alert_source_ref=None):
 
     return get_filtered_alerts(
         start_date,
@@ -117,6 +117,7 @@ def alerts_search(start_date, end_date, source_start_date, source_end_date, titl
         query=query,
         query_user_identifier=query_user_identifier,
         include_observables=include_observables,
+        alert_source_ref=alert_source_ref,
     )
 
 
@@ -124,7 +125,7 @@ def alerts_search_grouped(start_date, end_date, source_start_date, source_end_da
                           status, severity, owner, source, tags, case_identifier, customer_identifier, classification,
                           alert_identifiers, assets, iocs, resolution_status, source_reference, custom_conditions,
                           user_identifier_filter, page, per_page, sort, cluster_identifier=None, order_by=None,
-                          query=None, query_user_identifier=None, include_observables=True):
+                          query=None, query_user_identifier=None, include_observables=True, alert_source_ref=None):
     """Same filters as `alerts_search`, but the page is made of queue units:
     one per alert cluster holding a matching alert, plus one per matching
     alert that is in no cluster. See `get_filtered_alert_groups`.
@@ -159,6 +160,7 @@ def alerts_search_grouped(start_date, end_date, source_start_date, source_end_da
         query=query,
         query_user_identifier=query_user_identifier,
         include_observables=include_observables,
+        alert_source_ref=alert_source_ref,
     )
 
 

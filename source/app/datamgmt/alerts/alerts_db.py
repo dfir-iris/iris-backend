@@ -163,6 +163,7 @@ def _alert_filter_conditions(
         cluster_id: int | None = None,
         query: str | None = None,
         query_user_identifier: int | None = None,
+        alert_source_ref: str | None = None,
     ) -> list:
     """Every scalar/relationship filter the alert list supports, as a list
     of SQLAlchemy criteria. Shared by the flat listing and the
@@ -206,6 +207,9 @@ def _alert_filter_conditions(
 
     if source_reference is not None:
         conditions.append(Alert.alert_source_ref.like(f'%{source_reference}%'))
+
+    if alert_source_ref is not None:
+        conditions.append(Alert.alert_source_ref == alert_source_ref)
 
     if owner is not None:
         if owner == -1:
@@ -518,12 +522,13 @@ def get_filtered_alerts(
         query: str | None = None,
         query_user_identifier: int | None = None,
         include_observables: bool = True,
+        alert_source_ref: str | None = None,
     ) -> Pagination:
     conditions = _alert_filter_conditions(
         start_date, end_date, source_start_date, source_end_date, title, description,
         status, severity, owner, source, tags, case_id, client, classification,
         alert_ids, assets, iocs, resolution_status, user_identifier, source_reference,
-        cluster_id, query, query_user_identifier
+        cluster_id, query, query_user_identifier, alert_source_ref=alert_source_ref,
     )
 
     query = db.session.query(Alert).options(*_alert_list_options(include_observables))
@@ -715,6 +720,7 @@ def get_filtered_alert_groups(
         query: str | None = None,
         query_user_identifier: int | None = None,
         include_observables: bool = True,
+        alert_source_ref: str | None = None,
     ) -> Optional[dict]:
     """List alerts as *queue units* instead of as a flat page of alerts.
 
@@ -739,7 +745,7 @@ def get_filtered_alert_groups(
         start_date, end_date, source_start_date, source_end_date, title, description,
         status, severity, owner, source, tags, case_id, client, classification,
         alert_ids, assets, iocs, resolution_status, user_identifier, source_reference,
-        cluster_id, query, query_user_identifier
+        cluster_id, query, query_user_identifier, alert_source_ref=alert_source_ref,
     )
 
     matching = db.session.query(
