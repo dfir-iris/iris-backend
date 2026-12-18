@@ -198,6 +198,59 @@ class TestsRestAssets(TestCase):
         response = self._subject.get(f'/api/v2/cases/{case_identifier}/assets/{asset_identifier}').json()
         self.assertEqual([ioc_identifier], [ioc['ioc_id'] for ioc in response['iocs']])
 
+    def test_create_asset_should_not_link_an_ioc_of_another_case(self):
+        other_case_identifier = self._subject.create_dummy_case()
+        body = {'ioc_type_id': 1, 'ioc_tlp_id': 2, 'ioc_value': '8.8.8.8', 'ioc_description': 'rewrw', 'ioc_tags': ''}
+        ioc_identifier = self._subject.create(f'/api/v2/cases/{other_case_identifier}/iocs', body).json()['ioc_id']
+        case_identifier = self._subject.create_dummy_case()
+        body = {'asset_type_id': 1, 'asset_name': 'admin_laptop_test', 'ioc_links': [ioc_identifier]}
+        asset_identifier = self._subject.create(f'/api/v2/cases/{case_identifier}/assets', body).json()['asset_id']
+        response = self._subject.get(f'/api/v2/cases/{case_identifier}/assets/{asset_identifier}').json()
+        self.assertEqual([], response['iocs'])
+
+    def test_create_asset_should_link_the_iocs_of_its_case_only(self):
+        other_case_identifier = self._subject.create_dummy_case()
+        body = {'ioc_type_id': 1, 'ioc_tlp_id': 2, 'ioc_value': '8.8.8.8', 'ioc_description': 'rewrw', 'ioc_tags': ''}
+        other_ioc_identifier = self._subject.create(f'/api/v2/cases/{other_case_identifier}/iocs', body).json()['ioc_id']
+        case_identifier = self._subject.create_dummy_case()
+        ioc_identifier = self._subject.create(f'/api/v2/cases/{case_identifier}/iocs', body).json()['ioc_id']
+        body = {'asset_type_id': 1, 'asset_name': 'admin_laptop_test', 'ioc_links': [other_ioc_identifier, ioc_identifier]}
+        asset_identifier = self._subject.create(f'/api/v2/cases/{case_identifier}/assets', body).json()['asset_id']
+        response = self._subject.get(f'/api/v2/cases/{case_identifier}/assets/{asset_identifier}').json()
+        self.assertEqual([ioc_identifier], [ioc['ioc_id'] for ioc in response['iocs']])
+
+    def test_create_asset_should_answer_the_same_for_an_ioc_of_another_case_and_a_missing_ioc(self):
+        other_case_identifier = self._subject.create_dummy_case()
+        body = {'ioc_type_id': 1, 'ioc_tlp_id': 2, 'ioc_value': '8.8.8.8', 'ioc_description': 'rewrw', 'ioc_tags': ''}
+        ioc_identifier = self._subject.create(f'/api/v2/cases/{other_case_identifier}/iocs', body).json()['ioc_id']
+        case_identifier = self._subject.create_dummy_case()
+        body = {'asset_type_id': 1, 'asset_name': 'laptop1', 'ioc_links': [ioc_identifier]}
+        response = self._subject.create(f'/api/v2/cases/{case_identifier}/assets', body)
+        self.assertEqual(201, response.status_code)
+        body = {'asset_type_id': 1, 'asset_name': 'laptop2', 'ioc_links': [_IDENTIFIER_FOR_NONEXISTENT_OBJECT]}
+        response = self._subject.create(f'/api/v2/cases/{case_identifier}/assets', body)
+        self.assertEqual(201, response.status_code)
+
+    def test_update_asset_should_not_link_an_ioc_of_another_case(self):
+        other_case_identifier = self._subject.create_dummy_case()
+        body = {'ioc_type_id': 1, 'ioc_tlp_id': 2, 'ioc_value': '8.8.8.8', 'ioc_description': 'rewrw', 'ioc_tags': ''}
+        ioc_identifier = self._subject.create(f'/api/v2/cases/{other_case_identifier}/iocs', body).json()['ioc_id']
+        case_identifier = self._subject.create_dummy_case()
+        body = {'asset_type_id': 1, 'asset_name': 'admin_laptop_test'}
+        asset_identifier = self._subject.create(f'/api/v2/cases/{case_identifier}/assets', body).json()['asset_id']
+        body = {'asset_type_id': 1, 'asset_name': 'admin_laptop_test', 'ioc_links': [ioc_identifier]}
+        self._subject.update(f'/api/v2/cases/{case_identifier}/assets/{asset_identifier}', body)
+        response = self._subject.get(f'/api/v2/cases/{case_identifier}/assets/{asset_identifier}').json()
+        self.assertEqual([], response['iocs'])
+
+    def test_get_asset_modal_should_return_400_when_the_asset_is_in_another_case(self):
+        other_case_identifier = self._subject.create_dummy_case()
+        body = {'asset_type_id': 1, 'asset_name': 'admin_laptop_test'}
+        asset_identifier = self._subject.create(f'/api/v2/cases/{other_case_identifier}/assets', body).json()['asset_id']
+        case_identifier = self._subject.create_dummy_case()
+        response = self._subject.get(f'/case/assets/{asset_identifier}/modal', {'cid': case_identifier})
+        self.assertEqual(400, response.status_code)
+
     def test_delete_asset_should_not_fail_when_it_has_associated_comments(self):
         case_identifier = self._subject.create_dummy_case()
         body = {'asset_type_id': 1, 'asset_name': 'admin_laptop_test'}
