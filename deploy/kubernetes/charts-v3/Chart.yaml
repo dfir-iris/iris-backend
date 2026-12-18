@@ -1,0 +1,6 @@
+apiVersion: v2
+name: dfir-iris
+description: Experimental Helm chart for DFIR-IRIS v3 beta
+type: application
+version: 0.1.0
+appVersion: "3.0.0-beta.1"

@@ -1,0 +1,25 @@
+hostname: iris.example.com
+secretName: iris-secrets
+
+images:
+  backend: ghcr.io/dfir-iris/iris-backend
+  frontend: ghcr.io/dfir-iris/iris-frontend
+  nginx: ghcr.io/dfir-iris/iris-nginx
+  rabbitmq: rabbitmq:3-management-alpine
+
+storage:
+  className: null
+  rabbitmq: 4Gi
+
+certificates:
+  nginxSecretName: iris-external-tls
+  extraCASecretName: ""
+
+replicas:
+  worker: 1
+  frontend: 1
+  nginx: 1
+
+ingress:
+  enabled: false
+  hostnames: []
