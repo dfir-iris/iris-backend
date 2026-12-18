@@ -72,6 +72,21 @@ SELECT setval('public.cases_case_id_seq', 2), setval('public.ioc_ioc_id_seq', 3)
        setval('public.case_events_ioc_id_seq', 3), setval('public.case_events_assets_id_seq', 4);
 '''
 
+# On v2.4.22_with_ioc: IOC 1 shared by cases 1, 2 and 3, commented in cases 1 and 2
+_COMMENTED_SHARED_IOC = b'''
+INSERT INTO public.cases (case_id, soc_id, client_id, name, description, open_date, initial_date, user_id, owner_id,
+                          status_id)
+VALUES (2, 'soc2', 1, '#2 - Second', 'Second case', now(), now(), 1, 1, 0),
+       (3, 'soc3', 1, '#3 - Third', 'Third case', now(), now(), 1, 1, 0);
+INSERT INTO public.ioc_link (ioc_link_id, ioc_id, case_id) VALUES (2, 1, 2), (3, 1, 3);
+INSERT INTO public.comments (comment_id, comment_text, comment_date, comment_update_date, comment_user_id,
+                             comment_case_id)
+VALUES (1, 'written in case 1', now(), now(), 1, 1), (2, 'written in case 2', now(), now(), 1, 2);
+INSERT INTO public.ioc_comments (id, comment_id, comment_ioc_id) VALUES (1, 1, 1), (2, 2, 1);
+SELECT setval('public.cases_case_id_seq', 3), setval('public.ioc_link_ioc_link_id_seq', 3),
+       setval('public.comments_comment_id_seq', 2), setval('public.ioc_comments_id_seq', 2);
+'''
+
 _LINKS_ACROSS_CASES = text(
     'SELECT (SELECT count(*) FROM ioc_asset_link AS link JOIN case_assets AS asset USING (asset_id) '
     'JOIN ioc USING (ioc_id) WHERE ioc.case_id IS DISTINCT FROM asset.case_id) '
@@ -180,6 +195,31 @@ class TestsDatabaseMigration(TestCase):
             ('ioc_asset_link', 'removed', None, 2, 2),
             ('ioc_asset_link', 'repointed', None, 1, 4),
         ], [tuple(row) for row in kept], logs)
+
+    def test_update_from_v2_4_22_should_keep_the_comments_of_a_shared_ioc_in_every_case(self):
+        self._docker.compose_up('db')
+        self._dump_database('v2.4.22_with_ioc')
+        self._run_sql(_COMMENTED_SHARED_IOC)
+        self._docker.compose_up()
+
+        engine = create_engine(_DATABASE_URL)
+        with engine.connect() as connection:
+            comments = connection.execute(text(
+                'SELECT ioc.case_id, comment.comment_text, comment.comment_case_id FROM ioc_comments '
+                'JOIN comments AS comment USING (comment_id) JOIN ioc ON ioc.ioc_id = ioc_comments.comment_ioc_id '
+                'ORDER BY 1, 2'
+            )).all()
+            unlinked = connection.execute(text(
+                'SELECT count(*) FROM comments WHERE comment_id NOT IN (SELECT comment_id FROM ioc_comments)'
+            )).scalar_one()
+        logs = self._docker.extract_logs('app')
+        # The IOC of case 1 keeps its comments, the copies of cases 2 and 3 get theirs
+        self.assertEqual([
+            (1, 'written in case 1', 1), (1, 'written in case 2', 2),
+            (2, 'written in case 1', 2), (2, 'written in case 2', 2),
+            (3, 'written in case 1', 3), (3, 'written in case 2', 3),
+        ], [tuple(row) for row in comments], logs)
+        self.assertEqual(0, unlinked, logs)
 
     def test_update_from_v2_4_22_should_grant_case_access_manage_to_administrators_only(self):
         self._docker.compose_up('db')
