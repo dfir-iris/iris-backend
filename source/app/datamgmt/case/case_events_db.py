@@ -302,6 +302,16 @@ def update_event_assets(event_id, caseid, assets_list, iocs_list, sync_iocs_asse
         CaseAssets.case_id == caseid
     ).all()
 
+    # Only the case's IOCs are linked to its assets
+    valid_iocs = []
+    if sync_iocs_assets and iocs_list:
+        valid_iocs = Ioc.query.with_entities(
+            Ioc.ioc_id
+        ).filter(
+            Ioc.ioc_id.in_(iocs_list),
+            Ioc.case_id == caseid
+        ).all()
+
     for asset in valid_assets:
         try:
 
@@ -313,20 +323,19 @@ def update_event_assets(event_id, caseid, assets_list, iocs_list, sync_iocs_asse
 
             db.session.add(cea)
 
-            if sync_iocs_assets:
-                for ioc in iocs_list:
-                    link = IocAssetLink.query.filter(
-                        IocAssetLink.asset_id == int(asset.asset_id),
-                        IocAssetLink.ioc_id == int(ioc)
-                    ).first()
+            for ioc in valid_iocs:
+                link = IocAssetLink.query.filter(
+                    IocAssetLink.asset_id == int(asset.asset_id),
+                    IocAssetLink.ioc_id == int(ioc.ioc_id)
+                ).first()
 
-                    if link is None:
+                if link is None:
 
-                        ial = IocAssetLink()
-                        ial.asset_id = int(asset.asset_id)
-                        ial.ioc_id = int(ioc)
+                    ial = IocAssetLink()
+                    ial.asset_id = int(asset.asset_id)
+                    ial.ioc_id = int(ioc.ioc_id)
 
-                        db.session.add(ial)
+                    db.session.add(ial)
 
         except Exception as e:
             return False, str(e)
