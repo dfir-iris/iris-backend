@@ -23,9 +23,12 @@ Each link from an asset of a case to an IOC of another case, or of no
 case, is re-pointed to the IOC of the asset's case with the same type
 and value (the lowest id if several), so the analysts' links are kept.
 When the asset is already linked to that IOC, the link is a duplicate and
-is removed. When the case has no such IOC, the link is removed and
-logged (the link, the asset and its case, the IOC and its case), so an
-install can tell whether the flaw was used.
+is removed. When the case has no such IOC, the link is removed.
+
+No link is lost: each one re-pointed or removed is kept as it was in
+`migration_link_backup` (see app.alembic.links_within_their_case), so an
+install can tell whether the flaw was used, and the downgrade puts it
+back.
 
 The links of an asset without a case (an alert's) are left alone.
 
@@ -35,12 +38,12 @@ Revision ID: 70c2c637f940
 Revises: e7c3a9d2f5b1
 Create Date: 2026-12-18
 """
-import logging
-
 from alembic import op
-from sqlalchemy import text
 
 from app.alembic.alembic_utils import _has_table
+from app.alembic.links_within_their_case import links_bring_within_their_case
+from app.alembic.links_within_their_case import links_restore
+from app.alembic.links_within_their_case import links_statements
 
 
 revision = '70c2c637f940'
@@ -48,111 +51,20 @@ down_revision = 'e7c3a9d2f5b1'
 branch_labels = None
 depends_on = None
 
-_log = logging.getLogger('alembic.runtime.migration')
-
-# Set-based, so the time and memory stay flat with the number of links:
-# the links leaving their asset's case are classified once, in a
-# temporary table, then re-pointed and removed in one statement each.
-_TABLE = 'ioc_asset_link_across_cases'
-
-# Each link leaving its asset's case, with the IOC of the asset's case of
-# the same type and value (`own_ioc_id`, NULL without one) and what to do
-# with it (`action`): `removed` when the case has no such IOC; `duplicate`
-# when the asset is already linked to such an IOC, or an earlier link of
-# the asset is re-pointed to the same one; else `repointed`
-_CLASSIFY_LINKS = text(
-    f'CREATE TEMPORARY TABLE {_TABLE} ON COMMIT DROP AS '
-    'WITH across AS ('
-    'SELECT link.ioc_asset_link_id, link.asset_id, asset.case_id AS asset_case_id, '
-    'link.ioc_id, ioc.case_id AS ioc_case_id, '
-    'min(own.ioc_id) AS own_ioc_id, '
-    'bool_or(own_link.ioc_asset_link_id IS NOT NULL) AS own_linked '
-    'FROM ioc_asset_link AS link '
-    'JOIN case_assets AS asset ON asset.asset_id = link.asset_id '
-    'JOIN ioc ON ioc.ioc_id = link.ioc_id '
-    'LEFT JOIN ioc AS own ON own.case_id = asset.case_id '
-    'AND own.ioc_type_id IS NOT DISTINCT FROM ioc.ioc_type_id '
-    'AND own.ioc_value IS NOT DISTINCT FROM ioc.ioc_value '
-    'LEFT JOIN ioc_asset_link AS own_link ON own_link.asset_id = link.asset_id '
-    'AND own_link.ioc_id = own.ioc_id '
-    'WHERE asset.case_id IS NOT NULL '
-    'AND ioc.case_id IS DISTINCT FROM asset.case_id '
-    'GROUP BY link.ioc_asset_link_id, link.asset_id, asset.case_id, link.ioc_id, ioc.case_id'
-    ') '
-    'SELECT across.*, CASE '
-    "WHEN own_ioc_id IS NULL THEN 'removed' "
-    'WHEN own_linked OR row_number() OVER ('
-    'PARTITION BY asset_id, own_ioc_id ORDER BY ioc_asset_link_id) > 1 '
-    "THEN 'duplicate' "
-    "ELSE 'repointed' END AS action "
-    'FROM across'
+_IOC_ASSET_LINKS = links_statements(
+    revision, 'ioc_asset_link', 'ioc_asset_link_id',
+    owner_id='asset_id', owner_table='case_assets',
+    linked_id='ioc_id', linked_table='ioc', same=('ioc_type_id', 'ioc_value'),
+    references=(('asset_id', 'case_assets'), ('ioc_id', 'ioc')),
+    name='IOC-asset', owner_kind='asset', linked_kind='IOC', same_what='type and value'
 )
-
-_ANALYZE = text(f'ANALYZE {_TABLE}')
-
-_COUNT_LINKS = text(
-    'SELECT count(*) AS total, '
-    "count(*) FILTER (WHERE action = 'repointed') AS repointed, "
-    "count(*) FILTER (WHERE action = 'duplicate') AS duplicates, "
-    "count(*) FILTER (WHERE action = 'removed') AS removed "
-    f'FROM {_TABLE}'
-)
-
-_REPOINT_LINKS = text(
-    'UPDATE ioc_asset_link AS link SET ioc_id = across.own_ioc_id '
-    f'FROM {_TABLE} AS across '
-    'WHERE link.ioc_asset_link_id = across.ioc_asset_link_id '
-    "AND across.action = 'repointed'"
-)
-
-# Streamed: logged one by one, never all held in memory
-_REMOVED_LINKS = text(
-    'SELECT ioc_asset_link_id, asset_id, asset_case_id, ioc_id, ioc_case_id '
-    f'FROM {_TABLE} '
-    "WHERE action = 'removed' "
-    'ORDER BY ioc_asset_link_id'
-).execution_options(stream_results=True, yield_per=1000)
-
-_DELETE_LINKS = text(
-    'DELETE FROM ioc_asset_link AS link '
-    f'USING {_TABLE} AS across '
-    'WHERE link.ioc_asset_link_id = across.ioc_asset_link_id '
-    "AND across.action <> 'repointed'"
-)
-
-# Every migration runs in one transaction: dropped here, not at its end
-_DROP_TABLE = text(f'DROP TABLE IF EXISTS {_TABLE}')
 
 
 def upgrade():
-    if not _has_table('ioc_asset_link'):
-        return
-
-    bind = op.get_bind()
-    bind.execute(_CLASSIFY_LINKS)
-    counts = bind.execute(_COUNT_LINKS).one()
-    if counts.total:
-        bind.execute(_ANALYZE)
-        bind.execute(_REPOINT_LINKS)
-
-        for link in bind.execute(_REMOVED_LINKS):
-            ioc_case = f'case {link.ioc_case_id}' if link.ioc_case_id is not None else 'no case'
-            _log.warning(
-                f'Removing IOC-asset link {link.ioc_asset_link_id} across cases: '
-                f'asset {link.asset_id} of case {link.asset_case_id}, IOC {link.ioc_id} of {ioc_case}; '
-                f'the asset\'s case has no IOC of that type and value'
-            )
-
-        bind.execute(_DELETE_LINKS)
-
-        _log.warning(
-            f'IOC-asset links across cases: {counts.repointed} re-pointed to the IOC of the asset\'s case '
-            f'with the same type and value, {counts.duplicates} removed as duplicates, '
-            f'{counts.removed} removed'
-        )
-    bind.execute(_DROP_TABLE)
+    if _has_table('ioc_asset_link'):
+        links_bring_within_their_case(op.get_bind(), [_IOC_ASSET_LINKS])
 
 
 def downgrade():
-    # No-op: the former targets are not kept; the removed links are logged
-    pass
+    if _has_table('ioc_asset_link'):
+        links_restore(op.get_bind(), [_IOC_ASSET_LINKS])
