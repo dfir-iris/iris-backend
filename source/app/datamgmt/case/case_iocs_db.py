@@ -155,6 +155,18 @@ def get_ioc_links(ioc, user_search_limitations):
     return related_iocs
 
 
+def get_case_ioc_ids(case_identifier, ioc_ids) -> set:
+    """The ids among `ioc_ids` of IOCs of the case (by id, never the
+    case's other IOCs)."""
+    if not ioc_ids:
+        return set()
+    rows = db.session.query(Ioc.ioc_id).filter(
+        Ioc.case_id == case_identifier,
+        Ioc.ioc_id.in_(list(ioc_ids))
+    ).all()
+    return {row.ioc_id for row in rows}
+
+
 def add_ioc(ioc: Ioc, user_id, caseid):
     ioc.user_id = user_id
     ioc.case_id = caseid

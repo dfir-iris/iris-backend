@@ -32,6 +32,7 @@ from sqlalchemy import desc
 from sqlalchemy import asc
 from sqlalchemy import exists
 from sqlalchemy import func
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import literal
 from sqlalchemy import select
 from sqlalchemy import tuple_
@@ -40,7 +41,6 @@ from sqlalchemy import or_
 from sqlalchemy import not_
 from sqlalchemy import and_
 from sqlalchemy.orm import aliased
-from sqlalchemy.orm import make_transient
 from sqlalchemy.orm import selectinload
 from flask_sqlalchemy.pagination import Pagination
 
@@ -989,6 +989,96 @@ def _new_case_tag_titles(case: Cases, case_tags: Optional[str]) -> List[str]:
     return [title for title in _parse_case_tags(case_tags) if title not in existing_titles]
 
 
+def _selected(alert_objects, uuid_name, uuids):
+    """The alert's IOCs (assets) whose uuid is in `uuids`, each once, in
+    the order of `uuids`."""
+    by_uuid = {}
+    for alert_object in alert_objects:
+        by_uuid.setdefault(str(getattr(alert_object, uuid_name)), []).append(alert_object)
+    selected = []
+    for uuid in uuids or []:
+        if isinstance(uuid, str):
+            selected.extend(by_uuid.pop(uuid, []))
+    return selected
+
+
+def _copy_of(row):
+    """A new row with the columns of `row` (the same uuid), but neither
+    its id nor its history, nor any relationship: an IOC or asset of a
+    case is imported into another one as a copy, without the links,
+    flags or alerts it has there."""
+    mapper = sa_inspect(type(row))
+    copy = mapper.class_()
+    for attribute in mapper.column_attrs:
+        if attribute.columns[0].primary_key or attribute.key == 'modification_history':
+            continue
+        setattr(copy, attribute.key, deepcopy(getattr(row, attribute.key)))
+    return copy
+
+
+def _case_iocs_by_key(case_id, alert_iocs):
+    """`{(type, value): IOC id}` of the IOCs of the case that have the
+    type and value of one of `alert_iocs` (the lowest id when several),
+    in one query."""
+    keys = {(alert_ioc.ioc_type_id, alert_ioc.ioc_value) for alert_ioc in alert_iocs}
+    if not keys:
+        return {}
+    iocs = db.session.query(Ioc.ioc_id, Ioc.ioc_type_id, Ioc.ioc_value).filter(
+        Ioc.case_id == case_id,
+        tuple_(Ioc.ioc_type_id, Ioc.ioc_value).in_(list(keys))
+    ).order_by(Ioc.ioc_id).all()
+    by_key = {}
+    for ioc in iocs:
+        by_key.setdefault((ioc.ioc_type_id, ioc.ioc_value), ioc.ioc_id)
+    return by_key
+
+
+def _case_assets_by_key(case_id, alert_assets):
+    """`{(type, name): asset id}` of the assets of the case that have
+    the type and name of one of `alert_assets` (the lowest id when
+    several), in one query."""
+    keys = {(alert_asset.asset_type_id, alert_asset.asset_name) for alert_asset in alert_assets}
+    if not keys:
+        return {}
+    assets = db.session.query(CaseAssets.asset_id, CaseAssets.asset_type_id, CaseAssets.asset_name).filter(
+        CaseAssets.case_id == case_id,
+        tuple_(CaseAssets.asset_type_id, CaseAssets.asset_name).in_(list(keys))
+    ).order_by(CaseAssets.asset_id).all()
+    by_key = {}
+    for asset in assets:
+        by_key.setdefault((asset.asset_type_id, asset.asset_name), asset.asset_id)
+    return by_key
+
+
+def _import_alert_ioc(alert_ioc, case_id, case_ioc_ids):
+    """The id of the case's IOC for `alert_ioc`. `case_ioc_ids` (`{(type,
+    value): IOC id}`, completed here) holds the case's IOCs: the IOC of
+    the case with that type and value when there is one; else the
+    alert's IOC, moved into the case, or a copy of it when it is in a
+    case already (an alert escalated before), which keeps its own."""
+    key = (alert_ioc.ioc_type_id, alert_ioc.ioc_value)
+    if key not in case_ioc_ids:
+        ioc = alert_ioc if alert_ioc.case_id is None else _copy_of(alert_ioc)
+        add_ioc(ioc, iris_current_user.id, case_id)
+        case_ioc_ids[key] = ioc.ioc_id
+    return case_ioc_ids[key]
+
+
+def _import_alert_asset(alert_asset, case_id, case_asset_ids, analysis_status_id):
+    """`(asset id, created)`: the case's asset for `alert_asset`, as
+    `_import_alert_ioc` (`case_asset_ids` is `{(type, name): asset
+    id}`). An asset created in the case gets `analysis_status_id`; the
+    asset of another case keeps its status."""
+    key = (alert_asset.asset_type_id, alert_asset.asset_name)
+    if key in case_asset_ids:
+        return case_asset_ids[key], False
+    asset = alert_asset if alert_asset.case_id is None else _copy_of(alert_asset)
+    asset.analysis_status_id = analysis_status_id
+    asset = create_asset(asset=asset, caseid=case_id, user_id=iris_current_user.id)
+    case_asset_ids[key] = asset.asset_id
+    return asset.asset_id, True
+
+
 def create_case_from_alerts(alerts: List[Alert], iocs_list: Optional[List[str]], assets_list: Optional[List[str]], case_title: str,
                             note: str, import_as_event: bool, case_tags: str, template_id: int) -> Cases:
     """
@@ -1060,6 +1150,7 @@ def create_case_from_alerts(alerts: List[Alert], iocs_list: Optional[List[str]],
     case_ioc_ids = {}
     case_asset_ids = {}
     asset_ioc_links = {}
+    analysis_status_id = get_unspecified_analysis_status_id() if assets_list else None
 
     # Link the alert to the case
     for alert in alerts:
@@ -1069,70 +1160,22 @@ def create_case_from_alerts(alerts: List[Alert], iocs_list: Optional[List[str]],
         asset_links = []
 
         # Add the IOCs to the case
-        for ioc_uuid in iocs_list or []:
-            for alert_ioc in alert.iocs:
-                if str(alert_ioc.ioc_uuid) == ioc_uuid:
-                    ioc_key = (alert_ioc.ioc_type_id, alert_ioc.ioc_value)
-                    if ioc_key not in case_ioc_ids:
-                        if alert_ioc.case_id is not None:
-                            # Already in another case: import a copy rather
-                            # than move it out, as `create_case_from_alert` does
-                            new_alert_ioc = deepcopy(alert_ioc)
-                            make_transient(new_alert_ioc)
-
-                            new_alert_ioc.ioc_id = None
-                            new_alert_ioc.ioc_uuid = ioc_uuid
-                            new_alert_ioc.user_id = iris_current_user.id
-                            new_alert_ioc.case_id = case.case_id
-
-                            db_create(new_alert_ioc)
-
-                            alert_ioc = new_alert_ioc
-
-                        add_ioc(alert_ioc, iris_current_user.id, case.case_id)
-                        case_ioc_ids[ioc_key] = alert_ioc.ioc_id
-
-                    if case_ioc_ids[ioc_key] not in ioc_links:
-                        ioc_links.append(case_ioc_ids[ioc_key])
+        for alert_ioc in _selected(alert.iocs, 'ioc_uuid', iocs_list):
+            ioc_id = _import_alert_ioc(alert_ioc, case.case_id, case_ioc_ids)
+            if ioc_id not in ioc_links:
+                ioc_links.append(ioc_id)
 
         # Add the assets to the case
-        for asset_uuid in assets_list or []:
-            for alert_asset in alert.assets:
-                if str(alert_asset.asset_uuid) == asset_uuid:
-                    asset_key = (alert_asset.asset_type_id, alert_asset.asset_name)
-                    if asset_key not in case_asset_ids:
-                        if alert_asset.case_id is not None:
-                            # Already in another case: import a copy rather
-                            # than move it out, as `create_case_from_alert` does
-                            new_alert_asset = deepcopy(alert_asset)
-                            make_transient(new_alert_asset)
+        for alert_asset in _selected(alert.assets, 'asset_uuid', assets_list):
+            asset_id, _ = _import_alert_asset(alert_asset, case.case_id, case_asset_ids, analysis_status_id)
 
-                            new_alert_asset.asset_id = None
-                            new_alert_asset.asset_uuid = asset_uuid
+            # `set_ioc_links` replaces the asset's links, so keep
+            # those of the earlier alerts that share the asset.
+            asset_ioc_links.setdefault(asset_id, set()).update(ioc_links)
+            set_ioc_links(list(asset_ioc_links[asset_id]), asset_id)
 
-                            db_create(new_alert_asset)
-
-                            alert_asset = new_alert_asset
-
-                        # After the copy, so the other case keeps its status
-                        alert_asset.analysis_status_id = get_unspecified_analysis_status_id()
-
-                        asset = create_asset(asset=alert_asset,
-                                             caseid=case.case_id,
-                                             user_id=iris_current_user.id
-                                             )
-                        asset.asset_uuid = alert_asset.asset_uuid
-                        case_asset_ids[asset_key] = asset.asset_id
-
-                    asset_id = case_asset_ids[asset_key]
-
-                    # `set_ioc_links` replaces the asset's links, so keep
-                    # those of the earlier alerts that share the asset.
-                    asset_ioc_links.setdefault(asset_id, set()).update(ioc_links)
-                    set_ioc_links(list(asset_ioc_links[asset_id]), asset_id)
-
-                    if asset_id not in asset_links:
-                        asset_links.append(asset_id)
+            if asset_id not in asset_links:
+                asset_links.append(asset_id)
 
         # Add event to timeline
         if import_as_event:
@@ -1241,69 +1284,23 @@ def create_case_from_alert(alert: Alert, iocs_list: Optional[List[str]], assets_
 
     ioc_links = []
     asset_links = []
+    case_ioc_ids = {}
+    case_asset_ids = {}
 
     # Add the IOCs to the case
-    for ioc_uuid in iocs_list or []:
-        for alert_ioc in alert.iocs:
-            if str(alert_ioc.ioc_uuid) == ioc_uuid:
-
-                # Make sure we don't have an existing IOC already
-                tmp_ioc = Ioc.query.filter(
-                    Ioc.case_id == case.case_id,
-                    Ioc.ioc_value == alert_ioc.ioc_value,
-                    Ioc.ioc_type_id == alert_ioc.ioc_type_id
-                ).first()
-
-                if tmp_ioc:
-                    # Skip as we already have it in the case
-                    ioc_links.append(tmp_ioc.ioc_id)
-                    continue
-
-                if alert_ioc.case_id is not None:
-                    # Make a deep copy of the ioc
-                    # prevent the ioc to conflict with the existing ioc
-                    new_alert_ioc = deepcopy(alert_ioc)
-                    make_transient(new_alert_ioc)
-
-                    new_alert_ioc.ioc_id = None
-                    new_alert_ioc.ioc_uuid = ioc_uuid
-                    new_alert_ioc.user_id = iris_current_user.id
-                    new_alert_ioc.case_id = case.case_id
-
-                    db_create(new_alert_ioc)
-
-                    alert_ioc = new_alert_ioc
-
-                add_ioc(alert_ioc, iris_current_user.id, case.case_id)
-                ioc_links.append(alert_ioc.ioc_id)
+    for alert_ioc in _selected(alert.iocs, 'ioc_uuid', iocs_list):
+        ioc_id = _import_alert_ioc(alert_ioc, case.case_id, case_ioc_ids)
+        if ioc_id not in ioc_links:
+            ioc_links.append(ioc_id)
 
     # Add the assets to the case
-    for asset_uuid in assets_list or []:
-        for alert_asset in alert.assets:
-            if str(alert_asset.asset_uuid) == asset_uuid:
-                alert_asset.analysis_status_id = get_unspecified_analysis_status_id()
-
-                if alert_asset.case_id is not None:
-                    # Make a deep copy of the asset
-                    # prevent the asset to conflict with the existing asset
-                    new_alert_asset = deepcopy(alert_asset)
-                    make_transient(new_alert_asset)
-
-                    new_alert_asset.asset_id = None
-                    new_alert_asset.asset_uuid = asset_uuid
-
-                    db_create(new_alert_asset)
-
-                    alert_asset = new_alert_asset
-
-                asset = create_asset(asset=alert_asset,
-                                     caseid=case.case_id,
-                                     user_id=iris_current_user.id
-                                     )
-                asset.asset_uuid = alert_asset.asset_uuid
-
-                set_ioc_links(ioc_links, asset.asset_id)
-                asset_links.append(asset.asset_id)
+    alert_assets = _selected(alert.assets, 'asset_uuid', assets_list)
+    analysis_status_id = get_unspecified_analysis_status_id() if alert_assets else None
+    for alert_asset in alert_assets:
+        asset_id, created = _import_alert_asset(alert_asset, case.case_id, case_asset_ids, analysis_status_id)
+        if created:
+            set_ioc_links(ioc_links, asset_id)
+            asset_links.append(asset_id)
 
     # Add event to timeline
     if import_as_event:
@@ -1392,49 +1389,26 @@ def merge_alert_in_case(alert: Alert, case: Cases, iocs_list: Optional[List[str]
     ioc_links = []
     asset_links = []
 
-    # Add the IOCs to the case
-    for ioc_uuid in iocs_list or []:
-        for alert_ioc in alert.iocs:
-            if str(alert_ioc.ioc_uuid) == ioc_uuid:
+    # The IOCs and assets the case already has are used as they are. The
+    # others are the alert's, moved into the case, or copies when the
+    # alert was escalated before: those stay in their case, with their
+    # links and status.
+    alert_iocs = _selected(alert.iocs, 'ioc_uuid', iocs_list)
+    case_ioc_ids = _case_iocs_by_key(case.case_id, alert_iocs)
+    for alert_ioc in alert_iocs:
+        ioc_id = _import_alert_ioc(alert_ioc, case.case_id, case_ioc_ids)
+        if ioc_id not in ioc_links:
+            ioc_links.append(ioc_id)
 
-                tmp_ioc = Ioc.query.filter(
-                    Ioc.case_id == case.case_id,
-                    Ioc.ioc_value == alert_ioc.ioc_value,
-                    Ioc.ioc_type_id == alert_ioc.ioc_type_id
-                ).first()
-
-                if tmp_ioc:
-                    alert_ioc = tmp_ioc
-
-                add_ioc(alert_ioc, iris_current_user.id, case.case_id)
-                ioc_links.append(alert_ioc.ioc_id)
-
-    # Add the assets to the case
-    for asset_uuid in assets_list or []:
-        for alert_asset in alert.assets:
-            # Filter selected assets by the user
-            if str(alert_asset.asset_uuid) == asset_uuid:
-
-                alert_asset.analysis_status_id = get_unspecified_analysis_status_id()
-
-                # Check if the asset exists already in the case
-                tmp_asset = CaseAssets.query.filter(and_(
-                    CaseAssets.asset_name == alert_asset.asset_name,
-                    CaseAssets.asset_type_id == alert_asset.asset_type_id,
-                    CaseAssets.case_id == case.case_id
-                )).first()
-
-                if tmp_asset:
-                    asset = tmp_asset
-                else:
-                    asset = create_asset(asset=alert_asset,
-                                         caseid=case.case_id,
-                                         user_id=iris_current_user.id
-                                         )
-
-                    set_ioc_links(ioc_links, asset.asset_id)
-
-                asset_links.append(asset.asset_id)
+    alert_assets = _selected(alert.assets, 'asset_uuid', assets_list)
+    case_asset_ids = _case_assets_by_key(case.case_id, alert_assets)
+    analysis_status_id = get_unspecified_analysis_status_id() if alert_assets else None
+    for alert_asset in alert_assets:
+        asset_id, created = _import_alert_asset(alert_asset, case.case_id, case_asset_ids, analysis_status_id)
+        if created:
+            set_ioc_links(ioc_links, asset_id)
+        if asset_id not in asset_links:
+            asset_links.append(asset_id)
 
     # Add event to timeline
     if import_as_event:

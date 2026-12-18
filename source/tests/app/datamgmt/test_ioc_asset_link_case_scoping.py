@@ -41,10 +41,12 @@ from sqlalchemy.orm import Query
 
 from app import app
 from app.db import db
+from app.datamgmt.case.case_assets_db import get_case_asset_ids
 from app.datamgmt.case.case_assets_db import get_linked_iocs_finfo_from_asset
 from app.datamgmt.case.case_assets_db import get_linked_iocs_id_from_asset
 from app.datamgmt.case.case_assets_db import set_ioc_links
 from app.datamgmt.case.case_events_db import update_event_assets
+from app.datamgmt.case.case_iocs_db import get_case_ioc_ids
 from app.datamgmt.reporter.report_db import export_case_assets_json
 from app.models.models import IocAssetLink
 
@@ -168,10 +170,51 @@ class TestUpdateEventAssetsSync(_QueriesTestCase):
         self.assertEqual([], self._ioc_queries())
         self.assertEqual([], self._links())
 
+    def test_sync_should_read_the_links_already_there_in_one_query(self):
+        update_event_assets(9, 3, [5], [1, 2], True, roles={})
+        link_queries = [sql_text for sql_text in self.queries if 'FROM ioc_asset_link' in sql_text]
+        self.assertEqual(1, len(link_queries))
+        self.assertIn('ioc_asset_link.asset_id IN (5)', link_queries[0])
+        self.assertIn('ioc_asset_link.ioc_id IN (1)', link_queries[0])
+
+    def test_sync_should_not_link_again_an_asset_and_ioc_already_linked(self):
+        rows = self._rows
+        self._rows = lambda sql_text: ([_Row(asset_id=5, ioc_id=1)] if 'FROM ioc_asset_link' in sql_text
+                                       else rows(sql_text))
+        self.assertEqual((True, ''), update_event_assets(9, 3, [5], [1], True, roles={}))
+        self.assertEqual([], self._links())
+
     def test_sync_without_iocs_should_not_look_for_any(self):
         update_event_assets(9, 3, [5], [], True, roles={})
         self.assertEqual([], self._ioc_queries())
         self.assertEqual([], self._links())
+
+
+class TestIdsOfTheCase(_QueriesTestCase):
+    """The ids an asset or event links to are looked up among those of
+    its case, in one query on the ids sent."""
+
+    def _rows(self, sql_text):
+        if sql_text.startswith('SELECT ioc.ioc_id'):
+            return [_Row(ioc_id=1)]
+        return [_Row(asset_id=5)]
+
+    def test_the_iocs_should_be_looked_up_in_the_case_by_their_ids(self):
+        self.assertEqual({1}, get_case_ioc_ids(3, [1, 2]))
+        self.assertEqual(1, len(self.queries))
+        self.assertIn('ioc.case_id = 3', self.queries[0])
+        self.assertIn('ioc.ioc_id IN (1, 2)', self.queries[0])
+
+    def test_the_assets_should_be_looked_up_in_the_case_by_their_ids(self):
+        self.assertEqual({5}, get_case_asset_ids(3, [5, 6]))
+        self.assertEqual(1, len(self.queries))
+        self.assertIn('case_assets.case_id = 3', self.queries[0])
+        self.assertIn('case_assets.asset_id IN (5, 6)', self.queries[0])
+
+    def test_no_ids_should_need_no_query(self):
+        self.assertEqual(set(), get_case_ioc_ids(3, []))
+        self.assertEqual(set(), get_case_asset_ids(3, []))
+        self.assertEqual([], self.queries)
 
 
 class TestLinkedIocsOfAnAsset(_QueriesTestCase):

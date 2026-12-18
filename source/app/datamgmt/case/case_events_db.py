@@ -312,6 +312,17 @@ def update_event_assets(event_id, caseid, assets_list, iocs_list, sync_iocs_asse
             Ioc.case_id == caseid
         ).all()
 
+    # The links already there, in one query rather than one per asset and IOC
+    linked = set()
+    if valid_assets and valid_iocs:
+        linked = {(link.asset_id, link.ioc_id) for link in IocAssetLink.query.with_entities(
+            IocAssetLink.asset_id,
+            IocAssetLink.ioc_id
+        ).filter(
+            IocAssetLink.asset_id.in_([asset.asset_id for asset in valid_assets]),
+            IocAssetLink.ioc_id.in_([ioc.ioc_id for ioc in valid_iocs])
+        ).all()}
+
     for asset in valid_assets:
         try:
 
@@ -324,16 +335,12 @@ def update_event_assets(event_id, caseid, assets_list, iocs_list, sync_iocs_asse
             db.session.add(cea)
 
             for ioc in valid_iocs:
-                link = IocAssetLink.query.filter(
-                    IocAssetLink.asset_id == int(asset.asset_id),
-                    IocAssetLink.ioc_id == int(ioc.ioc_id)
-                ).first()
-
-                if link is None:
+                pair = (int(asset.asset_id), int(ioc.ioc_id))
+                if pair not in linked:
+                    linked.add(pair)
 
                     ial = IocAssetLink()
-                    ial.asset_id = int(asset.asset_id)
-                    ial.ioc_id = int(ioc.ioc_id)
+                    ial.asset_id, ial.ioc_id = pair
 
                     db.session.add(ial)
 
@@ -354,7 +361,9 @@ def update_event_iocs(event_id, caseid, iocs_list, roles=None):
         CaseEventsIoc.case_id == caseid
     ).delete()
 
-    valid_iocs = Ioc.query.filter(
+    valid_iocs = Ioc.query.with_entities(
+        Ioc.ioc_id
+    ).filter(
         Ioc.ioc_id.in_(iocs_list),
         Ioc.case_id == caseid
     ).all()

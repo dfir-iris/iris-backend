@@ -64,7 +64,7 @@ class Ioc(db.Model):
     ioc_enrichment = Column(JSONB)
     modification_history = Column(JSON)
 
-    case_id = Column(ForeignKey('cases.case_id'), nullable=True)
+    case_id = Column(ForeignKey('cases.case_id'), nullable=True, index=True)
 
     user = relationship('User')
     tlp = relationship('Tlp')

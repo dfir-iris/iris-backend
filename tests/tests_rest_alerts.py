@@ -391,6 +391,94 @@ class TestsRestAlerts(TestCase):
         self.assertEqual([_ANALYSIS_STATUS_STARTED],
                          [other['analysis_status_id'] for other in assets if other['asset_id'] == asset['asset_id']])
 
+    def _start_the_analysis_of_an_asset_of(self, case_identifier):
+        asset = self._subject.get(f'/api/v2/cases/{case_identifier}/assets').json()['data'][0]
+        self._subject.update(f'/api/v2/cases/{case_identifier}/assets/{asset["asset_id"]}',
+                             {'asset_type_id': 1, 'asset_name': asset['asset_name'],
+                              'analysis_status_id': _ANALYSIS_STATUS_STARTED})
+        return asset['asset_id']
+
+    def _get_analysis_status(self, case_identifier, asset_identifier):
+        return self._subject.get(f'/api/v2/cases/{case_identifier}/assets/{asset_identifier}').json()['analysis_status_id']
+
+    def _get_ioc_links(self, case_identifier):
+        """`{asset name: [IOC id]}` of the assets of the case."""
+        assets = self._subject.get(f'/api/v2/cases/{case_identifier}/assets').json()['data']
+        return {asset['asset_name']: [ioc['ioc_id'] for ioc in self._subject.get(
+                    f'/api/v2/cases/{case_identifier}/assets/{asset["asset_id"]}').json()['iocs']]
+                for asset in assets}
+
+    def _get_ioc_identifiers(self, case_identifier):
+        return [ioc['ioc_id'] for ioc in self._subject.get(f'/api/v2/cases/{case_identifier}/iocs').json()['data']]
+
+    def _merge(self, alert, case_identifier):
+        body = {'target_case_id': case_identifier, **self._import_everything_of(alert)}
+        return self._subject.create(f'/api/v2/alerts/merge/{alert["alert_id"]}', body)
+
+    def test_escalate_alert_should_not_reset_the_analysis_status_of_an_asset_in_another_case(self):
+        alert, first_case = self._escalate_alert_into_a_case()
+        asset_identifier = self._start_the_analysis_of_an_asset_of(first_case)
+
+        self._subject.create(f'/api/v2/alerts/escalate/{alert["alert_id"]}',
+                             {'case_title': 'again', **self._import_everything_of(alert)})
+
+        self.assertEqual(_ANALYSIS_STATUS_STARTED, self._get_analysis_status(first_case, asset_identifier))
+
+    # Merging an alert already escalated moved its IOCs and assets out of
+    # the case they were in, leaving that case's assets linked to IOCs of
+    # another case; it imports copies, as escalating does.
+    def test_merge_alert_should_leave_the_iocs_and_assets_already_in_another_case_there(self):
+        alert, first_case = self._escalate_alert_into_a_case()
+
+        self._merge(alert, self._subject.create_dummy_case())
+
+        self.assertEqual((['evil.example'], ['dropped', 'kept']), self._get_case_observables(first_case))
+
+    def test_merge_alert_should_keep_the_links_of_the_assets_already_in_another_case(self):
+        alert, first_case = self._escalate_alert_into_a_case()
+        ioc_identifiers = self._get_ioc_identifiers(first_case)
+
+        self._merge(alert, self._subject.create_dummy_case())
+
+        self.assertEqual({'dropped': ioc_identifiers, 'kept': ioc_identifiers}, self._get_ioc_links(first_case))
+
+    def test_merge_alert_should_import_a_copy_of_the_iocs_and_assets_already_in_another_case(self):
+        alert, _ = self._escalate_alert_into_a_case()
+        second_case = self._subject.create_dummy_case()
+
+        self._merge(alert, second_case)
+
+        self.assertEqual((['evil.example'], ['dropped', 'kept']), self._get_case_observables(second_case))
+
+    def test_merge_alert_should_link_the_copied_assets_to_the_copied_iocs(self):
+        alert, _ = self._escalate_alert_into_a_case()
+        second_case = self._subject.create_dummy_case()
+
+        self._merge(alert, second_case)
+
+        ioc_identifiers = self._get_ioc_identifiers(second_case)
+        self.assertEqual({'dropped': ioc_identifiers, 'kept': ioc_identifiers}, self._get_ioc_links(second_case))
+
+    def test_merge_alert_should_not_reset_the_analysis_status_of_an_asset_in_another_case(self):
+        alert, first_case = self._escalate_alert_into_a_case()
+        asset_identifier = self._start_the_analysis_of_an_asset_of(first_case)
+
+        self._merge(alert, self._subject.create_dummy_case())
+
+        self.assertEqual(_ANALYSIS_STATUS_STARTED, self._get_analysis_status(first_case, asset_identifier))
+
+    def test_merge_alert_should_use_the_iocs_and_assets_the_case_already_has(self):
+        alert, first_case = self._escalate_alert_into_a_case()
+        ioc_identifiers = self._get_ioc_identifiers(first_case)
+        asset_identifier = self._start_the_analysis_of_an_asset_of(first_case)
+
+        response = self._merge(alert, first_case)
+
+        self.assertEqual(200, response.status_code)
+        self.assertEqual((['evil.example'], ['dropped', 'kept']), self._get_case_observables(first_case))
+        self.assertEqual(ioc_identifiers, self._get_ioc_identifiers(first_case))
+        self.assertEqual(_ANALYSIS_STATUS_STARTED, self._get_analysis_status(first_case, asset_identifier))
+
     def test_escalate_alert_should_return_400_when_the_case_template_does_not_exist(self):
         alert = self._create_alert('title')
         response = self._subject.create(f'/api/v2/alerts/escalate/{alert["alert_id"]}',
