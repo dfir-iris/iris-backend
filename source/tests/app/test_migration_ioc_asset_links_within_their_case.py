@@ -37,9 +37,9 @@ def _load_migration():
     return module
 
 
-def _link(link_id, asset_id, asset_case_id, ioc_id, ioc_case_id, own_ioc_id=None, own_linked=False):
+def _removed(link_id, asset_id, asset_case_id, ioc_id, ioc_case_id):
     return SimpleNamespace(ioc_asset_link_id=link_id, asset_id=asset_id, asset_case_id=asset_case_id,
-                           ioc_id=ioc_id, ioc_case_id=ioc_case_id, own_ioc_id=own_ioc_id, own_linked=own_linked)
+                           ioc_id=ioc_id, ioc_case_id=ioc_case_id)
 
 
 class TestIocAssetLinksWithinTheirCaseMigration(TestCase):
@@ -47,9 +47,23 @@ class TestIocAssetLinksWithinTheirCaseMigration(TestCase):
     def setUp(self):
         self.migration = _load_migration()
 
-    def _upgrade(self, links, has_table=True):
+    def _upgrade(self, repointed=0, duplicates=0, removed=(), has_table=True):
+        statements = []
+
+        def execute(statement, *args):
+            sql = ' '.join(str(statement).split())
+            statements.append(sql)
+            result = MagicMock()
+            if sql.startswith('SELECT count(*)'):
+                result.one.return_value = SimpleNamespace(
+                    total=repointed + duplicates + len(removed), repointed=repointed,
+                    duplicates=duplicates, removed=len(removed))
+            elif sql.startswith('SELECT ioc_asset_link_id'):
+                result.__iter__.return_value = iter(removed)
+            return result
+
         bind = MagicMock()
-        bind.execute.return_value.fetchall.return_value = links
+        bind.execute.side_effect = execute
         op = MagicMock()
         op.get_bind.return_value = bind
         log = MagicMock()
@@ -57,71 +71,82 @@ class TestIocAssetLinksWithinTheirCaseMigration(TestCase):
                 patch.object(self.migration, '_has_table', return_value=has_table), \
                 patch.object(self.migration, '_log', log):
             self.migration.upgrade()
-        executed = {}
-        for call in bind.execute.call_args_list:
-            statement = ' '.join(str(call.args[0]).split())
-            executed[statement.split(' ', 1)[0]] = (statement, call.args[1] if len(call.args) > 1 else None)
-        return executed, [call.args[0] for call in log.warning.call_args_list]
+        return statements, [call.args[0] for call in log.warning.call_args_list]
 
-    def test_should_repoint_a_link_to_the_ioc_of_the_asset_case_with_the_same_type_and_value(self):
-        executed, _ = self._upgrade([_link(11, 5, 1, 7, 2, own_ioc_id=9)])
-        self.assertEqual({'link_ids': [11], 'ioc_ids': [9]}, executed['UPDATE'][1])
-        self.assertNotIn('DELETE', executed)
+    @staticmethod
+    def _starting_with(statements, start):
+        return next(statement for statement in statements if statement.startswith(start))
 
-    def test_should_remove_a_link_when_the_asset_case_has_no_ioc_of_that_type_and_value(self):
-        executed, messages = self._upgrade([_link(11, 5, 1, 7, 2)])
-        self.assertEqual({'link_ids': [11]}, executed['DELETE'][1])
-        self.assertNotIn('UPDATE', executed)
-        self.assertIn('Removing IOC-asset link 11 across cases: asset 5 of case 1, IOC 7 of case 2; '
-                      'the asset\'s case has no IOC of that type and value', messages)
+    def test_should_classify_the_links_of_a_case_asset_to_an_ioc_of_another_case_or_of_none(self):
+        statements, _ = self._upgrade(repointed=1)
+        self.assertTrue(statements[0].startswith('CREATE TEMPORARY TABLE ioc_asset_link_across_cases '))
+        self.assertIn('asset.case_id IS NOT NULL', statements[0])
+        self.assertIn('ioc.case_id IS DISTINCT FROM asset.case_id', statements[0])
 
-    def test_should_remove_a_link_when_the_asset_is_already_linked_to_the_ioc_of_its_case(self):
-        executed, messages = self._upgrade([_link(11, 5, 1, 7, 2, own_ioc_id=9, own_linked=True)])
-        self.assertEqual({'link_ids': [11]}, executed['DELETE'][1])
-        self.assertNotIn('UPDATE', executed)
-        self.assertFalse(any(message.startswith('Removing IOC-asset link') for message in messages))
+    def test_should_look_for_the_lowest_ioc_of_the_asset_case_with_the_same_type_and_value(self):
+        statements, _ = self._upgrade(repointed=1)
+        self.assertIn('LEFT JOIN ioc AS own ON own.case_id = asset.case_id '
+                      'AND own.ioc_type_id IS NOT DISTINCT FROM ioc.ioc_type_id '
+                      'AND own.ioc_value IS NOT DISTINCT FROM ioc.ioc_value', statements[0])
+        self.assertIn('min(own.ioc_id) AS own_ioc_id', statements[0])
 
-    def test_should_repoint_only_the_first_of_two_links_of_an_asset_to_the_same_value(self):
-        executed, _ = self._upgrade([_link(11, 5, 1, 7, 2, own_ioc_id=9), _link(12, 5, 1, 8, 3, own_ioc_id=9)])
-        self.assertEqual({'link_ids': [11], 'ioc_ids': [9]}, executed['UPDATE'][1])
-        self.assertEqual({'link_ids': [12]}, executed['DELETE'][1])
+    def test_should_keep_one_link_per_asset_and_ioc_of_its_case(self):
+        statements, _ = self._upgrade(repointed=1)
+        self.assertIn("WHEN own_ioc_id IS NULL THEN 'removed' "
+                      'WHEN own_linked OR row_number() OVER ('
+                      'PARTITION BY asset_id, own_ioc_id ORDER BY ioc_asset_link_id) > 1 '
+                      "THEN 'duplicate' ELSE 'repointed' END AS action", statements[0])
 
-    def test_should_repoint_the_links_of_two_assets_to_the_same_ioc(self):
-        executed, _ = self._upgrade([_link(11, 5, 1, 7, 2, own_ioc_id=9), _link(12, 6, 1, 7, 2, own_ioc_id=9)])
-        self.assertEqual({'link_ids': [11, 12], 'ioc_ids': [9, 9]}, executed['UPDATE'][1])
-        self.assertNotIn('DELETE', executed)
+    def test_should_repoint_the_links_to_the_ioc_of_the_asset_case(self):
+        statements, _ = self._upgrade(repointed=1)
+        update = self._starting_with(statements, 'UPDATE')
+        self.assertIn('SET ioc_id = across.own_ioc_id', update)
+        self.assertIn("across.action = 'repointed'", update)
+
+    def test_should_remove_the_links_it_does_not_repoint(self):
+        statements, _ = self._upgrade(duplicates=1, removed=[_removed(11, 5, 1, 7, 2)])
+        self.assertIn("across.action <> 'repointed'", self._starting_with(statements, 'DELETE'))
+
+    def test_should_log_each_link_removed_for_want_of_an_ioc_of_that_type_and_value(self):
+        _, messages = self._upgrade(removed=[_removed(11, 5, 1, 7, 2), _removed(12, 6, 1, 8, 3)])
+        self.assertEqual([
+            'Removing IOC-asset link 11 across cases: asset 5 of case 1, IOC 7 of case 2; '
+            'the asset\'s case has no IOC of that type and value',
+            'Removing IOC-asset link 12 across cases: asset 6 of case 1, IOC 8 of case 3; '
+            'the asset\'s case has no IOC of that type and value'
+        ], messages[:-1])
 
     def test_should_say_when_the_removed_link_pointed_to_an_ioc_without_a_case(self):
-        _, messages = self._upgrade([_link(11, 5, 1, 7, None)])
+        _, messages = self._upgrade(removed=[_removed(11, 5, 1, 7, None)])
         self.assertIn('Removing IOC-asset link 11 across cases: asset 5 of case 1, IOC 7 of no case; '
                       'the asset\'s case has no IOC of that type and value', messages)
 
     def test_should_sum_up_what_it_did(self):
-        _, messages = self._upgrade([
-            _link(11, 5, 1, 7, 2, own_ioc_id=9),
-            _link(12, 5, 1, 8, 2, own_ioc_id=10, own_linked=True),
-            _link(13, 6, 1, 7, 2),
-            _link(14, 6, 1, 8, None)
-        ])
+        _, messages = self._upgrade(repointed=1, duplicates=1,
+                                    removed=[_removed(13, 6, 1, 7, 2), _removed(14, 6, 1, 8, None)])
         self.assertEqual('IOC-asset links across cases: 1 re-pointed to the IOC of the asset\'s case with the same '
                          'type and value, 1 removed as duplicates, 2 removed', messages[-1])
 
-    def test_should_select_the_links_of_a_case_asset_to_an_ioc_of_another_case_or_of_none(self):
-        executed, _ = self._upgrade([])
-        statement = executed['SELECT'][0]
-        self.assertIn('asset.case_id IS NOT NULL', statement)
-        self.assertIn('ioc.case_id IS DISTINCT FROM asset.case_id', statement)
+    def test_should_read_the_removed_links_before_removing_them_and_drop_its_table_last(self):
+        statements, _ = self._upgrade(repointed=1, removed=[_removed(11, 5, 1, 7, 2)])
+        self.assertEqual(['CREATE', 'SELECT', 'ANALYZE', 'UPDATE', 'SELECT', 'DELETE', 'DROP'],
+                         [statement.split(' ', 1)[0] for statement in statements])
+        self.assertEqual('DROP TABLE IF EXISTS ioc_asset_link_across_cases', statements[-1])
+
+    def test_should_stream_the_removed_links(self):
+        options = self.migration._REMOVED_LINKS.get_execution_options()
+        self.assertTrue(options['stream_results'])
+        self.assertEqual(1000, options['yield_per'])
 
     def test_should_change_nothing_when_every_link_is_within_its_case(self):
-        executed, messages = self._upgrade([])
-        self.assertEqual(['SELECT'], list(executed))
+        statements, messages = self._upgrade()
+        self.assertEqual(['CREATE', 'SELECT', 'DROP'], [statement.split(' ', 1)[0] for statement in statements])
         self.assertEqual([], messages)
 
     def test_should_do_nothing_without_the_table(self):
-        executed, _ = self._upgrade([], has_table=False)
-        self.assertEqual({}, executed)
+        statements, _ = self._upgrade(has_table=False)
+        self.assertEqual([], statements)
 
-    def test_should_bind_the_parameters_it_passes(self):
-        self.assertEqual({'link_ids', 'ioc_ids'}, set(self.migration._REPOINT_LINKS._bindparams))
-        self.assertEqual({'link_ids'}, set(self.migration._DELETE_LINKS._bindparams))
-        self.assertEqual(set(), set(self.migration._LINKS_ACROSS_CASES._bindparams))
+    def test_should_take_no_parameters(self):
+        for name in ('_CLASSIFY_LINKS', '_COUNT_LINKS', '_REPOINT_LINKS', '_REMOVED_LINKS', '_DELETE_LINKS'):
+            self.assertEqual({}, dict(getattr(self.migration, name)._bindparams), name)

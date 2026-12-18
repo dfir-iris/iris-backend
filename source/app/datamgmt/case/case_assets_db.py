@@ -73,6 +73,18 @@ def create_asset(asset, caseid, user_id):
     return asset
 
 
+def get_case_asset_ids(case_identifier, asset_ids) -> set:
+    """The ids among `asset_ids` of assets of the case (by id, never the
+    case's other assets)."""
+    if not asset_ids:
+        return set()
+    rows = db.session.query(CaseAssets.asset_id).filter(
+        CaseAssets.case_id == case_identifier,
+        CaseAssets.asset_id.in_(list(asset_ids))
+    ).all()
+    return {row.asset_id for row in rows}
+
+
 def case_assets_db_exists(asset: CaseAssets):
     assets = CaseAssets.query.filter(
         func.lower(CaseAssets.asset_name) == func.lower(asset.asset_name),

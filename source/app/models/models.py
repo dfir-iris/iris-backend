@@ -255,8 +255,8 @@ class IocAssetLink(db.Model):
     __tablename__ = 'ioc_asset_link'
 
     ioc_asset_link_id = Column(Integer, primary_key=True)
-    ioc_id = Column(ForeignKey('ioc.ioc_id'), nullable=False)
-    asset_id = Column(ForeignKey('case_assets.asset_id'), nullable=False)
+    ioc_id = Column(ForeignKey('ioc.ioc_id'), nullable=False, index=True)
+    asset_id = Column(ForeignKey('case_assets.asset_id'), nullable=False, index=True)
 
     ioc = relationship('Ioc', back_populates='assets')
     asset = relationship('CaseAssets', back_populates='iocs')

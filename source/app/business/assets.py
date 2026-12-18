@@ -22,6 +22,7 @@ from app.db import db
 from app.models.errors import BusinessProcessingError
 from app.models.errors import ObjectNotFoundError
 from app.business.cases import cases_exists
+from app.business.case_links import case_links_check_iocs
 from app.datamgmt.states import update_assets_state
 from app.models.assets import CaseAssets
 from app.models.pagination_parameters import PaginationParameters
@@ -49,6 +50,9 @@ def assets_create(user, case_identifier, asset: CaseAssets, ioc_links):
 
     if case_assets_db_exists(asset):
         raise BusinessProcessingError('Asset with same value and type already exists')
+    # Checked before the asset is written, so a refused link leaves no asset behind
+    if ioc_links:
+        ioc_links = case_links_check_iocs(case_identifier, ioc_links, 'ioc_links')
     asset = create_asset(asset=asset, caseid=case_identifier, user_id=user.id)
     # TODO should the custom attributes be set?
     if ioc_links:
@@ -108,12 +112,17 @@ def assets_update(asset: CaseAssets):
     if case_assets_db_exists(asset):
         raise BusinessProcessingError('Data error', data='Asset with same value and type already exists')
 
+    # Checked before the changes are committed, so a refused link leaves the asset as it was
+    ioc_links = None
+    if hasattr(asset, 'ioc_links') and asset.ioc_links is not None:
+        ioc_links = case_links_check_iocs(asset.case_id, asset.ioc_links, 'ioc_links')
+
     update_assets_state(asset.case_id)
     add_obj_history_entry(asset, 'updated')
     db.session.commit()
 
-    if hasattr(asset, 'ioc_links'):
-        errors, _ = set_ioc_links(asset.ioc_links, asset.asset_id)
+    if ioc_links is not None:
+        errors, _ = set_ioc_links(ioc_links, asset.asset_id)
         if errors:
             raise BusinessProcessingError('Encountered errors while linking IOC. Asset has still been updated.')
 

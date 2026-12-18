@@ -1442,7 +1442,7 @@ class EventSchema(IdentityPinnedLoadMixin, ReentrantAutoSchema):
         """Verifies the data for the event.
 
         This method verifies that the data for the event is valid by checking that all required fields are present and
-        that the specified asset and IOC IDs are valid.
+        that the specified asset and IOC IDs are integers.
 
         Args:
             data: The data to verify.
@@ -1474,15 +1474,14 @@ class EventSchema(IdentityPinnedLoadMixin, ReentrantAutoSchema):
                         field_name='event_assets',
                         type=list)
 
+        # The ids are checked against the event's case where the links are
+        # written (`events_create`, `events_update`): looked up here in
+        # every case, they told whether an asset or IOC of another case exists
         for asset in data.get('event_assets'):
 
             assert_type_mml(input_var=int(asset),
                             field_name='event_assets',
                             type=int)
-
-            ast = CaseAssets.query.filter(CaseAssets.asset_id == asset).count()
-            if not ast:
-                raise ValidationError("Invalid assets ID", field_name="event_assets")
 
         assert_type_mml(input_var=data.get('event_iocs'),
                         field_name='event_iocs',
@@ -1493,10 +1492,6 @@ class EventSchema(IdentityPinnedLoadMixin, ReentrantAutoSchema):
             assert_type_mml(input_var=int(ioc),
                             field_name='event_iocs',
                             type=int)
-
-            ast = Ioc.query.filter(Ioc.ioc_id == ioc).count()
-            if not ast:
-                raise ValidationError("Invalid IOC ID", field_name="event_assets")
 
         if data.get('event_color') and data.get('event_color') not in ['#fff', '#1572E899', '#6861CE99', '#48ABF799',
                                                                        '#31CE3699', '#F2596199', '#FFAD4699']:

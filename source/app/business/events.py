@@ -51,6 +51,8 @@ from app.iris_engine.module_handler.module_handler import call_modules_hook
 from app.business.case_timelines import attach_event_to_default_timeline_if_unset
 from app.business.case_timelines import set_event_timelines
 from app.business.case_timelines import check_event_timeline_ids
+from app.business.case_links import case_links_check_assets
+from app.business.case_links import case_links_check_iocs
 from app.business.events_search import events_search_check_ids
 from app.datamgmt.case.case_events_search_db import events_search_get_events
 
@@ -61,6 +63,8 @@ def events_create(case_identifier, event: CasesEvent, event_category_id, event_a
     # Checked before the event is written, so a rejected request leaves no event behind
     if timeline_ids is not None:
         check_event_timeline_ids(case_identifier, timeline_ids)
+    event_assets = case_links_check_assets(case_identifier, event_assets, 'event_assets')
+    event_iocs = case_links_check_iocs(case_identifier, event_iocs, 'event_iocs')
 
     event.case_id = case_identifier
     event.event_added = datetime.utcnow()
@@ -131,6 +135,10 @@ def events_update(event: CasesEvent, event_category_id, event_assets, event_iocs
                   event_assets_roles=None, event_iocs_roles=None) -> CasesEvent:
     """`event_assets_roles` / `event_iocs_roles` are `{id: role}`; None
     keeps the role each linked object already had."""
+    # Checked before the changes are committed, so a rejected request leaves the event as it was
+    event_assets = case_links_check_assets(event.case_id, event_assets, 'event_assets')
+    event_iocs = case_links_check_iocs(event.case_id, event_iocs, 'event_iocs')
+
     add_obj_history_entry(event, 'updated')
 
     update_timeline_state(event.case_id)
