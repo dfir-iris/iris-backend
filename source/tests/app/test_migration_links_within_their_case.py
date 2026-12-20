@@ -17,7 +17,7 @@
 #  Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 """app.alembic.links_within_their_case, shared by migrations 70c2c637f940
-and 6694ae40d64e (bind / schema probe mocked)."""
+and 6694ae40d64e (bind mocked)."""
 
 from types import SimpleNamespace
 from unittest import TestCase
@@ -28,7 +28,6 @@ from sqlalchemy.sql.elements import TextClause
 
 import app.alembic.links_within_their_case as shared
 from app.alembic.links_within_their_case import links_bring_within_their_case
-from app.alembic.links_within_their_case import links_restore
 from app.alembic.links_within_their_case import links_statements
 
 
@@ -36,7 +35,6 @@ _LINKS = links_statements(
     '0123abcd4567', 'thing_link', 'thing_link_id',
     owner_id='owner_id', owner_table='owners',
     linked_id='thing_id', linked_table='things', same=('thing_type', 'thing_name'),
-    references=(('owner_id', 'owners'), ('thing_id', 'things')),
     name='Owner-thing', owner_kind='owner', linked_kind='thing', same_what='type and name'
 )
 
@@ -47,19 +45,24 @@ def _sql(statement):
     return ' '.join(str(statement).split())
 
 
+def _removed_link(copy_id, action='removed', link_id=7, target_id=None, owner_id=3, owner_case_id=1, linked_id=9,
+                  linked_case_id=2):
+    return SimpleNamespace(id=copy_id, action=action, link_id=link_id, target_id=target_id, owner_id=owner_id,
+                           owner_case_id=owner_case_id, linked_id=linked_id, linked_case_id=linked_case_id)
+
+
 class _Database:
     """A mocked bind recording the statements and answering the counts."""
 
-    def __init__(self, copied=0, repointed=0, duplicates=0, removed=0, restored_repointed=0, restored_removed=0,
-                 kept=0, empty=True):
+    def __init__(self, copied=0, repointed=0, duplicates=0, removed=0, removed_links=()):
         self._answers = SimpleNamespace(copied=copied, repointed=repointed, duplicates=duplicates, removed=removed,
-                                        restored_repointed=restored_repointed, restored_removed=restored_removed,
-                                        kept=kept, empty=empty)
+                                        removed_links=list(removed_links))
         self.statements = []
+        self.parameters = []
         self.bind = MagicMock()
         self.bind.execute.side_effect = self._execute
 
-    def _execute(self, statement, *args):
+    def _execute(self, statement, parameters=None):
         sql = _sql(statement)
         self.statements.append(sql)
         answers = self._answers
@@ -70,14 +73,10 @@ class _Database:
             result.scalar_one.return_value = answers.repointed
         elif sql.startswith('WITH removed AS'):
             result.one.return_value = SimpleNamespace(duplicates=answers.duplicates, removed=answers.removed)
-        elif sql.startswith('WITH restored AS (UPDATE'):
-            result.scalar_one.return_value = answers.restored_repointed
-        elif sql.startswith('WITH restored AS (INSERT'):
-            result.scalar_one.return_value = answers.restored_removed
-        elif sql.startswith('SELECT count(*) FROM migration_link_backup'):
-            result.scalar_one.return_value = answers.kept
-        elif sql.startswith('SELECT NOT EXISTS'):
-            result.scalar_one.return_value = answers.empty
+        elif sql.startswith('SELECT backup.id'):
+            self.parameters.append(parameters)
+            after = [link for link in answers.removed_links if link.id > parameters['after']]
+            result.all.return_value = after[:shared._PAGE_SIZE]
         return result
 
     def kinds(self):
@@ -91,15 +90,6 @@ class TestLinksWithinTheirCase(TestCase):
         log = MagicMock()
         with patch.object(shared, '_log', log):
             links_bring_within_their_case(database.bind, [_LINKS])
-        return database, [call.args[0] for call in log.warning.call_args_list]
-
-    def _downgrade(self, has_backup=True, **answers):
-        database = _Database(**answers)
-        log = MagicMock()
-        with patch.object(shared, '_has_table', return_value=has_backup) as has_table, \
-                patch.object(shared, '_log', log):
-            links_restore(database.bind, [_LINKS])
-        has_table.assert_called_once_with('migration_link_backup')
         return database, [call.args[0] for call in log.warning.call_args_list]
 
     def test_should_copy_each_link_leaving_its_owner_case_as_it_was_before_changing_it(self):
@@ -143,21 +133,31 @@ class TestLinksWithinTheirCase(TestCase):
             "RETURNING backup.action) SELECT count(*) FILTER (WHERE action = 'duplicate') AS duplicates, "
             "count(*) FILTER (WHERE action = 'removed') AS removed FROM removed", _sql(_LINKS.remove))
 
+    def test_should_list_the_removed_links_with_the_case_of_their_owner_and_linked_row_a_page_at_a_time(self):
+        self.assertEqual(
+            'SELECT backup.id, backup.action, backup.link_id, backup.target_id, '
+            "(backup.original ->> 'owner_id')::bigint AS owner_id, owner.case_id AS owner_case_id, "
+            "(backup.original ->> 'thing_id')::bigint AS linked_id, linked.case_id AS linked_case_id "
+            'FROM migration_link_backup AS backup '
+            "LEFT JOIN owners AS owner ON owner.owner_id = (backup.original ->> 'owner_id')::bigint "
+            "LEFT JOIN things AS linked ON linked.thing_id = (backup.original ->> 'thing_id')::bigint "
+            f"WHERE {_OF_THIS} AND backup.action <> 'repointed' AND backup.id > :after "
+            'ORDER BY backup.id LIMIT 1000', _sql(_LINKS.removed_links))
+
     def test_should_need_no_transaction(self):
         # Upgrading from IRIS 2.4 runs the migrations outside any transaction
         # (11aa5b725b8e and 3715d4fac4de COMMIT midway): a temporary table ON
         # COMMIT DROP was gone by the next statement
         statements = [value for value in vars(_LINKS).values() if isinstance(value, TextClause)]
-        statements += [shared._CREATE_BACKUP, shared._ANALYZE_BACKUP, shared._BACKUP_IS_EMPTY, shared._DROP_BACKUP]
-        self.assertEqual(11, len(statements))
+        statements += [shared._CREATE_BACKUP, shared._ANALYZE_BACKUP, shared._DROP_BACKUP]
+        self.assertEqual(7, len(statements))
         for statement in statements:
             sql = _sql(statement).upper()
             for needs_a_transaction in ('TEMPORARY', 'ON COMMIT', 'SAVEPOINT'):
                 self.assertNotIn(needs_a_transaction, sql)
             self.assertNotIn('stream_results', statement.get_execution_options())
-            self.assertEqual({}, dict(statement._bindparams), sql)
 
-    def test_should_keep_the_copies_in_a_table_of_their_own(self):
+    def test_should_copy_the_links_to_a_table_of_their_own(self):
         self.assertEqual(
             'CREATE TABLE IF NOT EXISTS migration_link_backup (id bigserial PRIMARY KEY, '
             'revision varchar(32) NOT NULL, link_table varchar(64) NOT NULL, link_id bigint NOT NULL, '
@@ -165,82 +165,46 @@ class TestLinksWithinTheirCase(TestCase):
             'created_at timestamp without time zone NOT NULL DEFAULT now(), UNIQUE (link_table, link_id))',
             _sql(shared._CREATE_BACKUP))
 
-    def test_should_copy_the_links_then_repoint_then_remove_them(self):
-        database, _ = self._upgrade(copied=3, repointed=1, removed=2, empty=False)
+    def test_should_copy_the_links_then_repoint_remove_and_log_them_then_drop_the_copies(self):
+        database, _ = self._upgrade(copied=3, repointed=1, removed=2)
         self.assertEqual(['CREATE TABLE IF', 'INSERT INTO migration_link_backup', 'ANALYZE migration_link_backup',
-                          'WITH repointed AS', 'WITH removed AS', 'SELECT NOT EXISTS'], database.kinds())
+                          'WITH repointed AS', 'WITH removed AS', 'SELECT backup.id, backup.action,',
+                          'DROP TABLE migration_link_backup'], database.kinds())
 
-    def test_should_repoint_and_remove_the_links_an_earlier_run_copied(self):
-        database, messages = self._upgrade(copied=0, repointed=1, duplicates=1, empty=False)
+    def test_should_repoint_remove_and_log_the_links_an_earlier_run_copied(self):
+        database, messages = self._upgrade(copied=0, repointed=1, duplicates=1, removed_links=[
+            _removed_link(1, action='duplicate', target_id=4)])
         self.assertEqual(['CREATE TABLE IF', 'INSERT INTO migration_link_backup', 'WITH repointed AS',
-                          'WITH removed AS', 'SELECT NOT EXISTS'], database.kinds())
-        self.assertEqual(1, len(messages))
+                          'WITH removed AS', 'SELECT backup.id, backup.action,', 'DROP TABLE migration_link_backup'],
+                         database.kinds())
+        self.assertEqual(2, len(messages))
 
-    def test_should_sum_up_what_it_did_and_where_the_links_are_kept(self):
-        _, messages = self._upgrade(copied=4, repointed=1, duplicates=1, removed=2, empty=False)
+    def test_should_log_each_link_removed_then_sum_up(self):
+        _, messages = self._upgrade(copied=4, repointed=1, duplicates=1, removed=2, removed_links=[
+            _removed_link(2, action='duplicate', link_id=5, target_id=4, owner_id=3, owner_case_id=1, linked_id=6,
+                          linked_case_id=2),
+            _removed_link(3, link_id=7, owner_id=3, owner_case_id=1, linked_id=8, linked_case_id=2),
+            _removed_link(4, link_id=9, owner_id=10, owner_case_id=2, linked_id=11, linked_case_id=None),
+        ])
         self.assertEqual([
+            'Owner-thing link 5 across cases removed: owner 3 of case 1, thing 6 of case 2; '
+            'the owner is linked to thing 4 of its case already',
+            'Owner-thing link 7 across cases removed: owner 3 of case 1, thing 8 of case 2; '
+            'the owner\'s case has no thing of that type and name',
+            'Owner-thing link 9 across cases removed: owner 10 of case 2, thing 11 of no case; '
+            'the owner\'s case has no thing of that type and name',
             'Owner-thing links across cases: 1 re-pointed to the thing of the owner\'s case with the same type and '
-            'name, 1 removed as duplicates, 2 removed; each kept as it was in migration_link_backup '
-            '(link_table \'thing_link\', revision 0123abcd4567), which the downgrade restores it from'
+            'name, 1 removed as duplicates, 2 removed',
         ], messages)
 
-    def test_should_drop_the_backup_when_every_link_is_within_its_case(self):
+    def test_should_log_the_removed_links_a_page_at_a_time(self):
+        with patch.object(shared, '_PAGE_SIZE', 2):
+            database, messages = self._upgrade(removed=5, removed_links=[
+                _removed_link(copy_id, link_id=copy_id) for copy_id in (3, 5, 6, 8, 9)])
+        self.assertEqual([{'after': 0}, {'after': 5}, {'after': 8}], database.parameters)
+        self.assertEqual(6, len(messages))
+
+    def test_should_drop_the_copies_when_every_link_is_within_its_case(self):
         database, messages = self._upgrade()
         self.assertEqual('DROP TABLE migration_link_backup', database.statements[-1])
-        self.assertEqual([], messages)
-
-    def test_should_keep_the_backup_of_another_migration(self):
-        database, _ = self._upgrade(empty=False)
-        self.assertNotIn('DROP TABLE migration_link_backup', database.statements)
-
-    def test_should_restore_the_repointed_links_then_the_removed_ones_then_forget_them(self):
-        database, _ = self._downgrade(restored_repointed=1, restored_removed=2)
-        self.assertEqual(['WITH restored AS', 'WITH restored AS', 'DELETE FROM migration_link_backup',
-                          'SELECT count(*) FROM', 'SELECT NOT EXISTS', 'DROP TABLE migration_link_backup'],
-                         database.kinds())
-        self.assertTrue(database.statements[0].startswith('WITH restored AS (UPDATE thing_link'))
-        self.assertTrue(database.statements[1].startswith('WITH restored AS (INSERT INTO thing_link'))
-
-    def test_should_only_restore_a_repointed_link_still_pointing_to_a_row_that_was_its_target(self):
-        self.assertEqual(
-            "WITH restored AS (UPDATE thing_link AS link SET thing_id = (backup.original ->> 'thing_id')::bigint "
-            f"FROM migration_link_backup AS backup WHERE {_OF_THIS} AND backup.action = 'repointed' "
-            'AND link.thing_link_id = backup.link_id AND link.thing_id = backup.target_id '
-            'AND EXISTS (SELECT 1 FROM things AS linked '
-            "WHERE linked.thing_id = (backup.original ->> 'thing_id')::bigint) "
-            'RETURNING link.thing_link_id) SELECT count(*) FROM restored', _sql(_LINKS.restore_repointed))
-
-    def test_should_put_back_a_removed_link_as_it_was_when_its_rows_still_exist(self):
-        self.assertEqual(
-            'WITH restored AS (INSERT INTO thing_link SELECT restored.* FROM migration_link_backup AS backup '
-            'CROSS JOIN LATERAL jsonb_populate_record(NULL::thing_link, backup.original) AS restored '
-            f"WHERE {_OF_THIS} AND backup.action <> 'repointed' "
-            'AND NOT EXISTS (SELECT 1 FROM thing_link AS link WHERE link.thing_link_id = backup.link_id) '
-            "AND ((backup.original ->> 'owner_id') IS NULL OR EXISTS (SELECT 1 FROM owners AS referenced "
-            "WHERE referenced.owner_id = (backup.original ->> 'owner_id')::bigint)) "
-            "AND ((backup.original ->> 'thing_id') IS NULL OR EXISTS (SELECT 1 FROM things AS referenced "
-            "WHERE referenced.thing_id = (backup.original ->> 'thing_id')::bigint)) "
-            'ON CONFLICT DO NOTHING RETURNING thing_link_id) SELECT count(*) FROM restored',
-            _sql(_LINKS.restore_removed))
-
-    def test_should_only_forget_the_links_restored(self):
-        self.assertEqual(
-            f'DELETE FROM migration_link_backup AS backup WHERE {_OF_THIS} '
-            'AND EXISTS (SELECT 1 FROM thing_link AS link WHERE link.thing_link_id = backup.link_id '
-            "AND link.thing_id = (backup.original ->> 'thing_id')::bigint)", _sql(_LINKS.forget_restored))
-
-    def test_should_say_what_it_restored_and_what_it_could_not(self):
-        _, messages = self._downgrade(restored_repointed=1, restored_removed=2, kept=1, empty=False)
-        self.assertEqual([
-            'Owner-thing links across cases: 3 restored from migration_link_backup; 1 could not be, changed since '
-            'or linking a row that no longer exists, and stay there'
-        ], messages)
-
-    def test_should_keep_the_backup_of_the_links_it_could_not_restore(self):
-        database, _ = self._downgrade(kept=1, empty=False)
-        self.assertNotIn('DROP TABLE migration_link_backup', database.statements)
-
-    def test_should_restore_nothing_without_the_backup(self):
-        database, messages = self._downgrade(has_backup=False)
-        self.assertEqual([], database.statements)
         self.assertEqual([], messages)

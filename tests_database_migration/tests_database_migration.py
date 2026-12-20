@@ -175,26 +175,27 @@ class TestsDatabaseMigration(TestCase):
             event_assets = connection.execute(text(
                 'SELECT event_id, asset_id FROM case_events_assets ORDER BY 1, 2'
             )).all()
-            kept = connection.execute(text(
-                "SELECT link_table, action, (original ->> 'event_id')::int, "
-                "(original ->> 'asset_id')::int, (original ->> 'ioc_id')::int "
-                'FROM migration_link_backup ORDER BY 1, 2, 3, 4, 5'
-            )).all()
         logs = self._docker.extract_logs('app')
         self.assertEqual(0, across, logs)
         self.assertEqual([('host-a', 1, '8.8.8.8', 1), ('host-b', 2, '8.8.8.8', 2)],
                          [tuple(row) for row in ioc_asset_links], logs)
         self.assertEqual([(1, 1), (2, 3)], [tuple(row) for row in event_assets], logs)
-        # Each link re-pointed or removed, as it was before, for the downgrade
-        self.assertEqual([
-            ('case_events_assets', 'duplicate', 2, 1, None),
-            ('case_events_assets', 'removed', 1, 2, None),
-            ('case_events_assets', 'repointed', 2, 1, None),
-            ('case_events_ioc', 'removed', 2, None, 2),
-            ('ioc_asset_link', 'removed', None, 1, 3),
-            ('ioc_asset_link', 'removed', None, 2, 2),
-            ('ioc_asset_link', 'repointed', None, 1, 4),
-        ], [tuple(row) for row in kept], logs)
+        # The copies the links were re-pointed and removed from are dropped,
+        # each link removed is logged
+        self.assertNotIn('migration_link_backup', inspect(engine).get_table_names(), logs)
+        for removed in (
+            'IOC-asset link 4 across cases removed: asset 1 of case 1, IOC 3 of no case; '
+            'the asset\'s case has no IOC of that type and value',
+            'IOC-asset link 3 across cases removed: asset 2 of case 2, IOC 2 of case 1; '
+            'the asset\'s case has no IOC of that type and value',
+            'Event-asset link 4 across cases removed: event 1 of case 1, asset 2 of case 2; '
+            'the event\'s case has no asset of that type and name',
+            'Event-asset link 3 across cases removed: event 2 of case 2, asset 1 of case 1; '
+            'the event is linked to asset 3 of its case already',
+            'Event-IOC link 3 across cases removed: event 2 of case 2, IOC 2 of case 1; '
+            'the event\'s case has no IOC of that type and value',
+        ):
+            self.assertIn(removed, logs)
 
     def test_update_from_v2_4_22_should_keep_the_comments_of_a_shared_ioc_in_every_case(self):
         self._docker.compose_up('db')

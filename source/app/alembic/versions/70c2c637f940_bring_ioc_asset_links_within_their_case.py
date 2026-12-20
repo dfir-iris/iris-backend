@@ -23,12 +23,10 @@ Each link from an asset of a case to an IOC of another case, or of no
 case, is re-pointed to the IOC of the asset's case with the same type
 and value (the lowest id if several), so the analysts' links are kept.
 When the asset is already linked to that IOC, the link is a duplicate and
-is removed. When the case has no such IOC, the link is removed.
-
-No link is lost: each one re-pointed or removed is kept as it was in
-`migration_link_backup` (see app.alembic.links_within_their_case), so an
-install can tell whether the flaw was used, and the downgrade puts it
-back.
+is removed. When the case has no such IOC, the link is removed. Each
+link removed is logged (the link, the asset and its case, the IOC and
+its case), so an install can tell whether the flaw was used (see
+app.alembic.links_within_their_case).
 
 The links of an asset without a case (an alert's) are left alone.
 
@@ -42,7 +40,6 @@ from alembic import op
 
 from app.alembic.alembic_utils import _has_table
 from app.alembic.links_within_their_case import links_bring_within_their_case
-from app.alembic.links_within_their_case import links_restore
 from app.alembic.links_within_their_case import links_statements
 
 
@@ -55,7 +52,6 @@ _IOC_ASSET_LINKS = links_statements(
     revision, 'ioc_asset_link', 'ioc_asset_link_id',
     owner_id='asset_id', owner_table='case_assets',
     linked_id='ioc_id', linked_table='ioc', same=('ioc_type_id', 'ioc_value'),
-    references=(('asset_id', 'case_assets'), ('ioc_id', 'ioc')),
     name='IOC-asset', owner_kind='asset', linked_kind='IOC', same_what='type and value'
 )
 
@@ -66,5 +62,5 @@ def upgrade():
 
 
 def downgrade():
-    if _has_table('ioc_asset_link'):
-        links_restore(op.get_bind(), [_IOC_ASSET_LINKS])
+    # No-op: the former targets are not kept; the removed links are logged
+    pass

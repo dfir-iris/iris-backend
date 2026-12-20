@@ -54,10 +54,9 @@ class TestIocAssetLinksWithinTheirCaseMigration(TestCase):
         op = MagicMock()
         with patch.object(self.migration, 'op', op), \
                 patch.object(self.migration, '_has_table', return_value=has_table), \
-                patch.object(self.migration, 'links_bring_within_their_case') as bring, \
-                patch.object(self.migration, 'links_restore') as restore:
+                patch.object(self.migration, 'links_bring_within_their_case') as bring:
             getattr(self.migration, step)()
-        return op.get_bind.return_value, bring, restore
+        return op, bring
 
     def test_should_bring_the_links_of_a_case_asset_to_an_ioc_of_another_case_or_of_none(self):
         back_up = _sql(self.links.back_up)
@@ -73,36 +72,52 @@ class TestIocAssetLinksWithinTheirCaseMigration(TestCase):
     def test_should_repoint_the_links_to_the_ioc_of_the_asset_case(self):
         self.assertIn('UPDATE ioc_asset_link AS link SET ioc_id = backup.target_id', _sql(self.links.repoint))
 
-    def test_should_only_put_back_a_removed_link_while_its_asset_and_ioc_exist(self):
-        restore_removed = _sql(self.links.restore_removed)
-        self.assertIn('jsonb_populate_record(NULL::ioc_asset_link, backup.original)', restore_removed)
-        self.assertIn('FROM case_assets AS referenced WHERE referenced.asset_id = ', restore_removed)
-        self.assertIn('FROM ioc AS referenced WHERE referenced.ioc_id = ', restore_removed)
+    def test_should_log_each_removed_link_with_the_case_of_its_asset_and_ioc(self):
+        removed_links = _sql(self.links.removed_links)
+        self.assertIn('LEFT JOIN case_assets AS owner ON owner.asset_id = ', removed_links)
+        self.assertIn('LEFT JOIN ioc AS linked ON linked.ioc_id = ', removed_links)
+
+    def test_should_word_each_removed_link(self):
+        bind = MagicMock()
+        bind.execute.return_value.one.return_value = SimpleNamespace(duplicates=1, removed=1)
+        bind.execute.return_value.scalar_one.return_value = 0
+        bind.execute.return_value.all.return_value = [
+            SimpleNamespace(id=1, action='duplicate', link_id=5, target_id=4, owner_id=3, owner_case_id=1,
+                            linked_id=6, linked_case_id=2),
+            SimpleNamespace(id=2, action='removed', link_id=7, target_id=None, owner_id=3, owner_case_id=1,
+                            linked_id=8, linked_case_id=None),
+        ]
+        log = MagicMock()
+        with patch.object(shared, '_log', log):
+            shared.links_bring_within_their_case(bind, [self.links])
+        self.assertEqual([
+            'IOC-asset link 5 across cases removed: asset 3 of case 1, IOC 6 of case 2; '
+            'the asset is linked to IOC 4 of its case already',
+            'IOC-asset link 7 across cases removed: asset 3 of case 1, IOC 8 of no case; '
+            'the asset\'s case has no IOC of that type and value',
+        ], [call.args[0] for call in log.warning.call_args_list][:2])
 
     def test_should_sum_up_what_it_did(self):
         bind = MagicMock()
         bind.execute.return_value.one.return_value = SimpleNamespace(duplicates=1, removed=2)
-        bind.execute.return_value.scalar_one.side_effect = [1, False]
+        bind.execute.return_value.scalar_one.return_value = 1
+        bind.execute.return_value.all.return_value = []
         log = MagicMock()
         with patch.object(shared, '_log', log):
             shared.links_bring_within_their_case(bind, [self.links])
         log.warning.assert_called_once_with(
             'IOC-asset links across cases: 1 re-pointed to the IOC of the asset\'s case with the same type and '
-            'value, 1 removed as duplicates, 2 removed; each kept as it was in migration_link_backup '
-            '(link_table \'ioc_asset_link\', revision 70c2c637f940), which the downgrade restores it from')
+            'value, 1 removed as duplicates, 2 removed')
 
     def test_should_bring_the_links_within_their_case_on_upgrade(self):
-        bind, bring, restore = self._run('upgrade')
-        bring.assert_called_once_with(bind, [self.links])
-        restore.assert_not_called()
+        op, bring = self._run('upgrade')
+        bring.assert_called_once_with(op.get_bind.return_value, [self.links])
 
-    def test_should_restore_the_links_on_downgrade(self):
-        bind, bring, restore = self._run('downgrade')
-        restore.assert_called_once_with(bind, [self.links])
+    def test_should_do_nothing_on_downgrade(self):
+        op, bring = self._run('downgrade')
+        op.get_bind.assert_not_called()
         bring.assert_not_called()
 
     def test_should_do_nothing_without_the_table(self):
-        for step in ('upgrade', 'downgrade'):
-            _, bring, restore = self._run(step, has_table=False)
-            bring.assert_not_called()
-            restore.assert_not_called()
+        _, bring = self._run('upgrade', has_table=False)
+        bring.assert_not_called()
