@@ -16,8 +16,8 @@
 #  along with this program; if not, write to the Free Software Foundation,
 #  Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
-"""Bringing links back within their case without losing any, for the
-migrations 70c2c637f940 (IOC-asset links) and 6694ae40d64e (event links).
+"""Bringing links back within their case, for the migrations 70c2c637f940
+(IOC-asset links) and 6694ae40d64e (event links).
 
 A link goes from an owner (an asset, an event) to a linked row (an IOC,
 an asset). When the linked row is of another case than the owner's, or
@@ -25,37 +25,37 @@ of none, the link is re-pointed to the row of the owner's case that is
 the same (the lowest id if several). When the owner is already linked to
 that row, or an earlier link of the owner is re-pointed to it, the link
 is a duplicate and is removed. When the owner's case has no such row,
-the link is removed.
-
-Each link re-pointed or removed is first copied, as it was, to
-`migration_link_backup`, with what is done to it. The downgrade puts
-the links back from there, then drops their copies; the table is
-dropped once empty, so an install with nothing to bring back never
-keeps it.
+the link is removed. Each link removed is logged (the link, its owner
+and the owner's case, the linked row and its case), so an install can
+tell which links left their case.
 
 Upgrading from IRIS 2.4, the migrations run outside any transaction
 (11aa5b725b8e and 3715d4fac4de COMMIT midway, so each statement after
 commits on its own). Hence no temporary table, savepoint or server-side
-cursor, and an upgrade stopped midway can run again: a link already
-copied is not copied again, and a link is only re-pointed or removed
-while it still points where it did when copied.
+cursor: the links leaving their case are first copied, as they were, to
+the table `migration_link_backup` with what is done to each, and the
+links are re-pointed, removed and logged from there. An upgrade stopped
+midway runs again from the copies: a link already copied is not copied
+again, and a link is only re-pointed or removed while it still points
+where it did when copied. The table is dropped once done.
 """
 import logging
 from types import SimpleNamespace
 
 from sqlalchemy import text
 
-from app.alembic.alembic_utils import _has_table
 
-
-BACKUP_TABLE = 'migration_link_backup'
+_BACKUP_TABLE = 'migration_link_backup'
 
 _log = logging.getLogger('alembic.runtime.migration')
+
+# The removed links are logged this many at a time
+_PAGE_SIZE = 1000
 
 # `original`: the link as it was (`to_jsonb`); `target_id`: the row it is
 # re-pointed to
 _CREATE_BACKUP = text(
-    f'CREATE TABLE IF NOT EXISTS {BACKUP_TABLE} ('
+    f'CREATE TABLE IF NOT EXISTS {_BACKUP_TABLE} ('
     'id bigserial PRIMARY KEY, '
     'revision varchar(32) NOT NULL, '
     'link_table varchar(64) NOT NULL, '
@@ -68,32 +68,24 @@ _CREATE_BACKUP = text(
     ')'
 )
 
-_ANALYZE_BACKUP = text(f'ANALYZE {BACKUP_TABLE}')
+_ANALYZE_BACKUP = text(f'ANALYZE {_BACKUP_TABLE}')
 
-_BACKUP_IS_EMPTY = text(f'SELECT NOT EXISTS (SELECT 1 FROM {BACKUP_TABLE})')
-
-_DROP_BACKUP = text(f'DROP TABLE {BACKUP_TABLE}')
+_DROP_BACKUP = text(f'DROP TABLE {_BACKUP_TABLE}')
 
 
 def links_statements(revision, table, link_id, owner_id, owner_table, linked_id, linked_table, same,
-                     references, name, owner_kind, linked_kind, same_what):
+                     name, owner_kind, linked_kind, same_what):
     """The statements bringing the links of `table` (key `link_id`, from
     `owner_table` by `owner_id` to `linked_table` by `linked_id`) within
     their owner's case; two rows of `linked_table` are the same when
-    their `same` columns are. `references`: each column of the link
-    referencing a table, by the table's column of the same name, to
-    check before putting a removed link back. `name`, `owner_kind`,
-    `linked_kind` and `same_what` word the logs.
+    their `same` columns are. `name`, `owner_kind`, `linked_kind` and
+    `same_what` word the logs.
 
     Set-based, so the time and memory stay flat with the number of links."""
     of_this = f"backup.revision = '{revision}' AND backup.link_table = '{table}'"
+    original_owner = f"(backup.original ->> '{owner_id}')::bigint"
     original_linked = f"(backup.original ->> '{linked_id}')::bigint"
     same_as_linked = ' '.join(f'AND own.{column} IS NOT DISTINCT FROM linked.{column}' for column in same)
-    referenced = ' '.join(
-        f"AND ((backup.original ->> '{column}') IS NULL OR EXISTS (SELECT 1 FROM {referenced_table} AS referenced "
-        f"WHERE referenced.{column} = (backup.original ->> '{column}')::bigint))"
-        for column, referenced_table in references
-    )
     return SimpleNamespace(
         revision=revision,
         table=table,
@@ -107,7 +99,7 @@ def links_statements(revision, table, link_id, owner_id, owner_table, linked_id,
         # `duplicate` when the owner is already linked to it, or an earlier
         # link of the owner is re-pointed to it; else `repointed`
         back_up=text(
-            f'INSERT INTO {BACKUP_TABLE} (revision, link_table, link_id, action, original, target_id) '
+            f'INSERT INTO {_BACKUP_TABLE} (revision, link_table, link_id, action, original, target_id) '
             f"SELECT '{revision}', '{table}', link.{link_id}, CASE "
             "WHEN across.own_id IS NULL THEN 'removed' "
             'WHEN across.own_linked OR row_number() OVER ('
@@ -135,7 +127,7 @@ def links_statements(revision, table, link_id, owner_id, owner_table, linked_id,
         repoint=text(
             'WITH repointed AS ('
             f'UPDATE {table} AS link SET {linked_id} = backup.target_id '
-            f'FROM {BACKUP_TABLE} AS backup '
+            f'FROM {_BACKUP_TABLE} AS backup '
             f"WHERE {of_this} AND backup.action = 'repointed' "
             f'AND link.{link_id} = backup.link_id AND link.{linked_id} = {original_linked} '
             f'RETURNING link.{link_id}'
@@ -145,7 +137,7 @@ def links_statements(revision, table, link_id, owner_id, owner_table, linked_id,
         remove=text(
             'WITH removed AS ('
             f'DELETE FROM {table} AS link '
-            f'USING {BACKUP_TABLE} AS backup '
+            f'USING {_BACKUP_TABLE} AS backup '
             f"WHERE {of_this} AND backup.action <> 'repointed' "
             f'AND link.{link_id} = backup.link_id AND link.{linked_id} = {original_linked} '
             'RETURNING backup.action'
@@ -154,85 +146,57 @@ def links_statements(revision, table, link_id, owner_id, owner_table, linked_id,
             "count(*) FILTER (WHERE action = 'removed') AS removed "
             'FROM removed'
         ),
-        # Only the links still pointing where they were re-pointed to, back
-        # to a row that still exists
-        restore_repointed=text(
-            'WITH restored AS ('
-            f'UPDATE {table} AS link SET {linked_id} = {original_linked} '
-            f'FROM {BACKUP_TABLE} AS backup '
-            f"WHERE {of_this} AND backup.action = 'repointed' "
-            f'AND link.{link_id} = backup.link_id AND link.{linked_id} = backup.target_id '
-            f'AND EXISTS (SELECT 1 FROM {linked_table} AS linked WHERE linked.{linked_id} = {original_linked}) '
-            f'RETURNING link.{link_id}'
-            ') '
-            'SELECT count(*) FROM restored'
+        # The links removed, with the case of their owner and linked row, a
+        # page after the copy `after`
+        removed_links=text(
+            'SELECT backup.id, backup.action, backup.link_id, backup.target_id, '
+            f'{original_owner} AS owner_id, owner.case_id AS owner_case_id, '
+            f'{original_linked} AS linked_id, linked.case_id AS linked_case_id '
+            f'FROM {_BACKUP_TABLE} AS backup '
+            f'LEFT JOIN {owner_table} AS owner ON owner.{owner_id} = {original_owner} '
+            f'LEFT JOIN {linked_table} AS linked ON linked.{linked_id} = {original_linked} '
+            f"WHERE {of_this} AND backup.action <> 'repointed' AND backup.id > :after "
+            f'ORDER BY backup.id LIMIT {_PAGE_SIZE}'
         ),
-        # Only the links whose rows all still exist
-        restore_removed=text(
-            'WITH restored AS ('
-            f'INSERT INTO {table} '
-            'SELECT restored.* '
-            f'FROM {BACKUP_TABLE} AS backup '
-            f'CROSS JOIN LATERAL jsonb_populate_record(NULL::{table}, backup.original) AS restored '
-            f"WHERE {of_this} AND backup.action <> 'repointed' "
-            f'AND NOT EXISTS (SELECT 1 FROM {table} AS link WHERE link.{link_id} = backup.link_id) '
-            f'{referenced} '
-            'ON CONFLICT DO NOTHING '
-            f'RETURNING {link_id}'
-            ') '
-            'SELECT count(*) FROM restored'
-        ),
-        forget_restored=text(
-            f'DELETE FROM {BACKUP_TABLE} AS backup '
-            f'WHERE {of_this} '
-            f'AND EXISTS (SELECT 1 FROM {table} AS link '
-            f'WHERE link.{link_id} = backup.link_id AND link.{linked_id} = {original_linked})'
-        ),
-        count_kept=text(f'SELECT count(*) FROM {BACKUP_TABLE} AS backup WHERE {of_this}'),
     )
 
 
-def _drop_backup_when_empty(bind):
-    if bind.execute(_BACKUP_IS_EMPTY).scalar_one():
-        bind.execute(_DROP_BACKUP)
+def _removed_link_message(links, link):
+    linked_case = f'case {link.linked_case_id}' if link.linked_case_id is not None else 'no case'
+    removed = (f'{links.name} link {link.link_id} across cases removed: {links.owner_kind} {link.owner_id} of case '
+               f'{link.owner_case_id}, {links.linked_kind} {link.linked_id} of {linked_case}; ')
+    if link.action == 'duplicate':
+        return f'{removed}the {links.owner_kind} is linked to {links.linked_kind} {link.target_id} of its case already'
+    return f'{removed}the {links.owner_kind}\'s case has no {links.linked_kind} of that {links.same_what}'
+
+
+def _log_removed_links(bind, links):
+    after = 0
+    while True:
+        page = bind.execute(links.removed_links, {'after': after}).all()
+        for link in page:
+            _log.warning(_removed_link_message(links, link))
+        if len(page) < _PAGE_SIZE:
+            return
+        after = page[-1].id
 
 
 def links_bring_within_their_case(bind, all_links):
-    """Upgrade: brings the links of each of `all_links` (from
-    `links_statements`) within their owner's case."""
+    """Brings the links of each of `all_links` (from `links_statements`)
+    within their owner's case, logging each link removed."""
     bind.execute(_CREATE_BACKUP)
     for links in all_links:
-        # Re-pointed and removed even when nothing new is copied: an earlier
-        # run may have stopped after copying them
+        # Re-pointed, removed and logged even when nothing new is copied: an
+        # earlier run may have stopped after copying them
         if bind.execute(links.back_up).rowcount:
             bind.execute(_ANALYZE_BACKUP)
         repointed = bind.execute(links.repoint).scalar_one()
         removed = bind.execute(links.remove).one()
+        _log_removed_links(bind, links)
         if repointed or removed.duplicates or removed.removed:
             _log.warning(
                 f'{links.name} links across cases: {repointed} re-pointed to the {links.linked_kind} of the '
                 f'{links.owner_kind}\'s case with the same {links.same_what}, {removed.duplicates} removed as '
-                f'duplicates, {removed.removed} removed; each kept as it was in {BACKUP_TABLE} '
-                f'(link_table \'{links.table}\', revision {links.revision}), which the downgrade restores it from'
+                f'duplicates, {removed.removed} removed'
             )
-    _drop_backup_when_empty(bind)
-
-
-def links_restore(bind, all_links):
-    """Downgrade: puts back the links of each of `all_links` that
-    `links_bring_within_their_case` re-pointed or removed, unless changed
-    since or what they link no longer exists; those stay in the backup."""
-    if not _has_table(BACKUP_TABLE):
-        return
-
-    for links in all_links:
-        restored = bind.execute(links.restore_repointed).scalar_one()
-        restored += bind.execute(links.restore_removed).scalar_one()
-        bind.execute(links.forget_restored)
-        kept = bind.execute(links.count_kept).scalar_one()
-        if restored or kept:
-            _log.warning(
-                f'{links.name} links across cases: {restored} restored from {BACKUP_TABLE}; {kept} could not be, '
-                f'changed since or linking a row that no longer exists, and stay there'
-            )
-    _drop_backup_when_empty(bind)
+    bind.execute(_DROP_BACKUP)

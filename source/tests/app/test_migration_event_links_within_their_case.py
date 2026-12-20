@@ -55,15 +55,15 @@ class TestEventLinksWithinTheirCaseMigration(TestCase):
         op = MagicMock()
         with patch.object(self.migration, 'op', op), \
                 patch.object(self.migration, '_has_table', side_effect=lambda table: table in tables), \
-                patch.object(self.migration, 'links_bring_within_their_case') as bring, \
-                patch.object(self.migration, 'links_restore') as restore:
+                patch.object(self.migration, 'links_bring_within_their_case') as bring:
             getattr(self.migration, step)()
-        return op.get_bind.return_value, bring, restore
+        return op, bring
 
     def _summary(self, links):
         bind = MagicMock()
         bind.execute.return_value.one.return_value = SimpleNamespace(duplicates=1, removed=1)
-        bind.execute.return_value.scalar_one.side_effect = [2, False]
+        bind.execute.return_value.scalar_one.return_value = 2
+        bind.execute.return_value.all.return_value = []
         log = MagicMock()
         with patch.object(shared, '_log', log):
             shared.links_bring_within_their_case(bind, [links])
@@ -93,44 +93,40 @@ class TestEventLinksWithinTheirCaseMigration(TestCase):
                       _sql(self.assets.repoint))
         self.assertIn('UPDATE case_events_ioc AS link SET ioc_id = backup.target_id FROM', _sql(self.iocs.repoint))
 
-    def test_should_only_put_back_a_removed_link_while_its_event_case_and_asset_or_ioc_exist(self):
-        for links, linked in ((self.assets, 'case_assets AS referenced WHERE referenced.asset_id'),
-                              (self.iocs, 'ioc AS referenced WHERE referenced.ioc_id')):
-            restore_removed = _sql(links.restore_removed)
-            self.assertIn(f'jsonb_populate_record(NULL::{links.table}, backup.original)', restore_removed)
-            for referenced in ('cases_events AS referenced WHERE referenced.event_id',
-                               'cases AS referenced WHERE referenced.case_id', linked):
-                self.assertIn(f'FROM {referenced} = ', restore_removed)
+    def test_should_log_each_removed_link_with_the_case_of_its_event_and_asset_or_ioc(self):
+        for links, linked in ((self.assets, 'case_assets AS linked ON linked.asset_id'),
+                              (self.iocs, 'ioc AS linked ON linked.ioc_id')):
+            removed_links = _sql(links.removed_links)
+            self.assertIn('LEFT JOIN cases_events AS owner ON owner.event_id = ', removed_links)
+            self.assertIn(f'LEFT JOIN {linked} = ', removed_links)
 
     def test_should_sum_up_what_it_did_for_each_kind(self):
         self.assertEqual(
             'Event-asset links across cases: 2 re-pointed to the asset of the event\'s case with the same type and '
-            'name, 1 removed as duplicates, 1 removed; each kept as it was in migration_link_backup '
-            '(link_table \'case_events_assets\', revision 6694ae40d64e), which the downgrade restores it from',
+            'name, 1 removed as duplicates, 1 removed',
             self._summary(self.assets))
         self.assertEqual(
             'Event-IOC links across cases: 2 re-pointed to the IOC of the event\'s case with the same type and '
-            'value, 1 removed as duplicates, 1 removed; each kept as it was in migration_link_backup '
-            '(link_table \'case_events_ioc\', revision 6694ae40d64e), which the downgrade restores it from',
+            'value, 1 removed as duplicates, 1 removed',
             self._summary(self.iocs))
 
     def test_should_bring_the_links_within_their_case_on_upgrade(self):
-        bind, bring, restore = self._run('upgrade')
-        bring.assert_called_once_with(bind, [self.assets, self.iocs])
-        restore.assert_not_called()
+        op, bring = self._run('upgrade')
+        bring.assert_called_once_with(op.get_bind.return_value, [self.assets, self.iocs])
 
-    def test_should_restore_the_links_on_downgrade(self):
-        bind, bring, restore = self._run('downgrade')
-        restore.assert_called_once_with(bind, [self.assets, self.iocs])
+    def test_should_do_nothing_on_downgrade(self):
+        op, bring = self._run('downgrade')
+        op.get_bind.assert_not_called()
         bring.assert_not_called()
 
     def test_should_skip_a_link_table_that_does_not_exist(self):
-        for step in ('upgrade', 'downgrade'):
-            bind, bring, restore = self._run(step, tables=('cases_events', 'case_events_ioc'))
-            (bring if step == 'upgrade' else restore).assert_called_once_with(bind, [self.iocs])
+        op, bring = self._run('upgrade', tables=('cases_events', 'case_events_ioc'))
+        bring.assert_called_once_with(op.get_bind.return_value, [self.iocs])
 
     def test_should_do_nothing_without_the_events(self):
-        for step in ('upgrade', 'downgrade'):
-            _, bring, restore = self._run(step, tables=('case_events_assets', 'case_events_ioc'))
-            bring.assert_not_called()
-            restore.assert_not_called()
+        _, bring = self._run('upgrade', tables=('case_events_assets', 'case_events_ioc'))
+        bring.assert_not_called()
+
+    def test_should_do_nothing_without_any_link_table(self):
+        _, bring = self._run('upgrade', tables=('cases_events',))
+        bring.assert_not_called()
