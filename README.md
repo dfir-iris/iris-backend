@@ -14,8 +14,7 @@ schema, and runs the Celery workers behind it.
 User documentation lives at [docs.dfir-iris.org](https://docs.dfir-iris.org). There is a live
 demo at [preview.dfir-iris.org](https://preview.dfir-iris.org).
 
-Current version: **v3.0.0-beta.30** (`source/app/configuration.py`). Betas are not
-production-ready.
+Current version: **v3.0.0-beta.30** (`source/app/configuration.py`).
 
 ## Where IRIS v3 lives
 
@@ -148,7 +147,7 @@ image is published.
 
 `deploy/` is published as a Helm chart by `chart-releaser.yml`, but its `appVersion` is still
 `2.4.5` — it targets IRIS v2 and has not been updated for v3. Docker Compose from `iris-web` is
-the supported path for the beta.
+the supported path for v3.
 
 ## Contributing
 
