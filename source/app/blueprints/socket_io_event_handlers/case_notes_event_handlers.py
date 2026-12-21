@@ -88,11 +88,6 @@ def socket_join_overview(data):
     }, room=room)
 
 
-@ac_socket_requires(CaseAccessLevel.full_access)
-def socket_disconnect(data):
-    emit('disconnect', iris_current_user.user, broadcast=True)
-
-
 def register_notes_event_handlers():
     socket_io.on_event('change-note', socket_change_note)
     socket_io.on_event('save-note', socket_save_note)
@@ -102,4 +97,3 @@ def register_notes_event_handlers():
     socket_io.on_event('pong-note', socket_pong_note)
     socket_io.on_event('overview-map-note', socket_overview_map_note)
     socket_io.on_event('join-notes-overview', socket_join_overview)
-    socket_io.on_event('disconnect', socket_disconnect)
