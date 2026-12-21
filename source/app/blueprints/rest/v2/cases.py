@@ -782,14 +782,17 @@ def rest_v2_case_unlink_alert_cluster(identifier):
 
 @cases_blueprint.get('/<int:identifier>/war-rooms')
 @ac_api_requires()
-@api_doc(tags=['Cases'], summary='List war rooms attached to a case')
+@api_doc(tags=['Cases'], summary='List the war rooms attached to a case that the caller can read')
 def list_case_war_rooms(identifier):
-    """Return war rooms this case is attached to.
+    """Return the war rooms this case is attached to that the caller can read.
 
     Used by the case detail topbar to render the "in war room" badge +
-    quick-jump menu. Read-only — gated by case read access.
+    quick-jump menu. Read-only — gated by case read access. Case read
+    access says nothing about the war rooms, so the rooms the caller
+    cannot read are left out.
     """
     from app.business.war_rooms import war_rooms_for_case
+    from app.blueprints.rest.v2.war_rooms.access import war_room_readable_ids
     from app.blueprints.rest.v2.war_rooms.serializers import serialize_case_war_room_summary
 
     if not cases_exists(identifier):
@@ -800,7 +803,8 @@ def list_case_war_rooms(identifier):
         return ac_api_return_access_denied(caseid=identifier)
 
     rows = war_rooms_for_case(identifier)
-    return response_api_success(data=[serialize_case_war_room_summary(r) for r in rows])
+    readable = set(war_room_readable_ids([r.war_room_id for r in rows]))
+    return response_api_success(data=[serialize_case_war_room_summary(r) for r in rows if r.war_room_id in readable])
 
 
 @cases_blueprint.get('/<int:identifier>/activities')

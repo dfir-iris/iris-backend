@@ -473,15 +473,17 @@ def _resource_war_room_members(params: dict) -> dict:
 @mcp_resource(
     uri_template='iris://war-rooms/{war_room_id}/cases',
     name='iris_war_room_cases',
-    description='Cases attached to a war room.',
+    description='Cases attached to a war room that you can read.',
     permissions=(Permissions.war_rooms_read,),
 )
 def _resource_war_room_cases(params: dict) -> dict:
     war_room_id = int(params['war_room_id'])
     _require_war_room_access(war_room_id)
+    readable = set(war_room_readable_attached_case_ids(war_room_id))
     return {
         'cases': [
             serialize_case_attachment(r) for r in war_room_cases_list(war_room_id)
+            if r.case_id in readable
         ],
     }
 

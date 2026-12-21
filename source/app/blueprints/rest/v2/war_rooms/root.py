@@ -45,6 +45,7 @@ from app.blueprints.rest.endpoints import response_api_not_found
 from app.blueprints.rest.endpoints import response_api_success
 from app.blueprints.rest.v2.war_rooms.access import require_war_room_read
 from app.blueprints.rest.v2.war_rooms.access import require_war_room_write
+from app.blueprints.rest.v2.war_rooms.access import war_room_readable_attached_case_ids
 from app.business.war_room_chat import emit_system_event
 from app.blueprints.rest.v2.war_rooms.serializers import serialize_case_attachment
 from app.blueprints.rest.v2.war_rooms.serializers import serialize_member
@@ -385,29 +386,37 @@ def remove_member(war_room_id, user_id):
 @api_doc(tags=['WarRooms'], summary='List people on a war room')
 def list_people(war_room_id):
     """Return the union of war-room members and every user with
-    effective access to any attached case.
+    effective access to an attached case the caller can read.
 
     Surfaced as a banner above the war-room tabs so an operator can
     see at a glance who's on the war. Read-only — adding members
-    still goes through the Members tab.
+    still goes through the Members tab. Who works on a case the caller
+    cannot read is that case's business, not the room's.
     """
     err = require_war_room_read(war_room_id)
     if err is not None:
         return err
-    return response_api_success(data=war_room_people(war_room_id))
+    readable = war_room_readable_attached_case_ids(war_room_id)
+    return response_api_success(data=war_room_people(war_room_id, readable))
 
 
 # --- Case attachment --------------------------------------------------------
 
 @war_rooms_blueprint.get('/<int:war_room_id>/cases')
 @ac_api_requires()
-@api_doc(tags=['WarRooms'], summary='List cases attached to a war room')
+@api_doc(tags=['WarRooms'], summary='List the cases attached to a war room that the caller can read')
 def list_cases(war_room_id):
+    """Return the attached cases the caller can read.
+
+    The others are left out: war-room read access says nothing about the
+    cases, and a row carries the case name, customer and owner.
+    """
     err = require_war_room_read(war_room_id)
     if err is not None:
         return err
+    readable = set(war_room_readable_attached_case_ids(war_room_id))
     rows = war_room_cases_list(war_room_id)
-    return response_api_success(data=[serialize_case_attachment(r) for r in rows])
+    return response_api_success(data=[serialize_case_attachment(r) for r in rows if r.case_id in readable])
 
 
 @war_rooms_blueprint.post('/<int:war_room_id>/cases')

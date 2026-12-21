@@ -8018,13 +8018,14 @@ paths:
   /api/v2/cases/{identifier}/war-rooms:
     get:
       operationId: list_case_war_rooms_get
-      summary: List war rooms attached to a case
+      summary: List the war rooms attached to a case that the caller can read
       tags:
       - Cases
       security:
       - ApiKey: []
       description: "Used by the case detail topbar to render the \"in war room\" badge +\nquick-jump menu.\
-        \ Read-only \u2014 gated by case read access."
+        \ Read-only \u2014 gated by case read access. Case read\naccess says nothing about the war rooms,\
+        \ so the rooms the caller\ncannot read are left out."
       parameters:
       - name: identifier
         in: path
@@ -16269,11 +16270,14 @@ paths:
   /api/v2/war-rooms/{war_room_id}/cases:
     get:
       operationId: list_cases_get
-      summary: List cases attached to a war room
+      summary: List the cases attached to a war room that the caller can read
       tags:
       - WarRooms
       security:
       - ApiKey: []
+      description: 'The others are left out: war-room read access says nothing about the
+
+        cases, and a row carries the case name, customer and owner.'
       parameters:
       - name: war_room_id
         in: path
@@ -18285,9 +18289,10 @@ paths:
       - WarRooms
       security:
       - ApiKey: []
-      description: "effective access to any attached case.\n\nSurfaced as a banner above the war-room\
-        \ tabs so an operator can\nsee at a glance who's on the war. Read-only \u2014 adding members\n\
-        still goes through the Members tab."
+      description: "effective access to an attached case the caller can read.\n\nSurfaced as a banner\
+        \ above the war-room tabs so an operator can\nsee at a glance who's on the war. Read-only \u2014\
+        \ adding members\nstill goes through the Members tab. Who works on a case the caller\ncannot read\
+        \ is that case's business, not the room's."
       parameters:
       - name: war_room_id
         in: path
@@ -25033,8 +25038,8 @@ paths:
     post:
       operationId: mcp_tool_iris_war_room_cases_list
       summary: 'List the cases attached to a war room, with their customer, owner, state, open / close
-        dates, task counts and the attachment note. `readable` is false for the cases you have no access
-        to: their content is out of reach of every other tool.'
+        dates, task counts and the attachment note. The cases you have no access to are listed by id only,
+        with `readable` false: their content is out of reach of every other tool.'
       tags:
       - MCP
       - MCP:tools
@@ -27335,7 +27340,7 @@ paths:
                   value:
                     uri: iris://war-rooms/{war_room_id}
                 iris_war_room_cases:
-                  summary: Cases attached to a war room.
+                  summary: Cases attached to a war room that you can read.
                   value:
                     uri: iris://war-rooms/{war_room_id}/cases
                 iris_war_room_chat:

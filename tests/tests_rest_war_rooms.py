@@ -426,3 +426,72 @@ class TestsRestWarRoomTeamsImport(TestCase):
         user = self._subject.create_dummy_user()
         response = user.get(f'/api/v2/war-rooms/{room_id}/teams/groups')
         self.assertIn(response.status_code, (403, 404))
+
+
+class TestsRestWarRoomsCaseVisibility(TestCase):
+    """Reading a war room says nothing about its cases, nor reading a case
+    about its war rooms: each side only lists what the caller can read."""
+
+    _WAR_ROOMS_READ = 0x8000
+
+    def setUp(self) -> None:
+        self._subject = Iris()
+        self._room_id = self._subject.create('/api/v2/war-rooms',
+                                             {'name': 'Mixed Room'}).json()['war_room_id']
+        self._case_id = self._subject.create_dummy_case()
+        self._subject.create(f'/api/v2/war-rooms/{self._room_id}/cases', {'case_id': self._case_id})
+
+    def tearDown(self):
+        self._subject.clear_database()
+
+    def _member(self):
+        member = self._subject.create_dummy_user(permissions=self._WAR_ROOMS_READ)
+        self._subject.create(f'/api/v2/war-rooms/{self._room_id}/members',
+                             {'user_id': member.get_identifier()})
+        return member
+
+    def _case_responder(self):
+        responder = self._subject.create_dummy_user()
+        self._subject.grant_case_access(responder, self._case_id)
+        return responder
+
+    def test_list_cases_should_leave_out_a_case_the_caller_cannot_read(self):
+        member = self._member()
+        response = member.get(f'/api/v2/war-rooms/{self._room_id}/cases')
+        self.assertEqual(200, response.status_code)
+        self.assertNotIn(self._case_id, [c['case_id'] for c in response.json()])
+
+    def test_list_cases_should_include_a_case_the_caller_can_read(self):
+        member = self._member()
+        self._subject.grant_case_access(member, self._case_id)
+        listed = member.get(f'/api/v2/war-rooms/{self._room_id}/cases').json()
+        self.assertIn(self._case_id, [c['case_id'] for c in listed])
+
+    def test_people_should_leave_out_the_users_of_a_case_the_caller_cannot_read(self):
+        responder = self._case_responder()
+        member = self._member()
+        response = member.get(f'/api/v2/war-rooms/{self._room_id}/people')
+        self.assertEqual(200, response.status_code)
+        people = response.json()
+        self.assertNotIn(responder.get_identifier(), [p['user_id'] for p in people])
+        self.assertTrue(all(self._case_id not in p['case_ids'] for p in people))
+
+    def test_people_should_include_the_users_of_a_case_the_caller_can_read(self):
+        responder = self._case_responder()
+        member = self._member()
+        self._subject.grant_case_access(member, self._case_id)
+        people = member.get(f'/api/v2/war-rooms/{self._room_id}/people').json()
+        self.assertIn(responder.get_identifier(), [p['user_id'] for p in people])
+
+    def test_case_war_rooms_should_leave_out_a_room_the_caller_cannot_read(self):
+        responder = self._subject.create_dummy_user(permissions=self._WAR_ROOMS_READ)
+        self._subject.grant_case_access(responder, self._case_id)
+        response = responder.get(f'/api/v2/cases/{self._case_id}/war-rooms')
+        self.assertEqual(200, response.status_code)
+        self.assertNotIn(self._room_id, [r['war_room_id'] for r in response.json()])
+
+    def test_case_war_rooms_should_include_a_room_the_caller_can_read(self):
+        member = self._member()
+        self._subject.grant_case_access(member, self._case_id)
+        listed = member.get(f'/api/v2/cases/{self._case_id}/war-rooms').json()
+        self.assertIn(self._room_id, [r['war_room_id'] for r in listed])
