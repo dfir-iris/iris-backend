@@ -41,6 +41,7 @@ from flask import send_file
 
 from app.blueprints.access_controls import ac_api_requires
 from app.blueprints.access_controls import ac_api_return_access_denied
+from app.blueprints.access_controls import ac_current_user_has_customer_access
 from app.blueprints.access_controls import ac_current_user_has_permission
 from app.blueprints.access_controls import ac_current_user_can_create_vulnerabilities
 from app.blueprints.access_controls import ac_current_user_can_read_vulnerabilities
@@ -80,6 +81,11 @@ def _optional_string(value):
         return None
     value = str(value)
     return value if value else None
+
+
+def _may_create_customers():
+    return ac_current_user_has_permission(Permissions.server_administrator) \
+        or ac_current_user_has_permission(Permissions.customers_write)
 
 
 def _requests_placeholder(principal_mapping):
@@ -146,6 +152,9 @@ def export_case(case_identifier):
 def inspect_import():
     """Stage an uploaded archive without writing anything.
 
+    The bundle's customer is only reported as matched if it is one you can
+    use, so the report cannot be used to find out which customers exist.
+
     Multipart form:
         archive     file  the `.iris` bundle
         passphrase  str   required only if the archive is encrypted
@@ -161,7 +170,9 @@ def inspect_import():
 
     try:
         summary = inspect_upload(uploaded.stream, owner_id=iris_current_user.id,
-                                 passphrase=passphrase)
+                                 passphrase=passphrase,
+                                 may_use_customer=ac_current_user_has_customer_access,
+                                 may_create_customers=_may_create_customers())
     except ArchiveEncryptedError as e:
         # Distinct from a decryption failure so the UI can prompt for a
         # passphrase rather than telling the operator theirs was wrong.
@@ -188,6 +199,12 @@ def perform_import():
         lookup_decisions   dict  {"ioc_type:3": {"action": "map", "target_id": 7}}
         customer_id        int   override the customer for the imported case
         acl_grants         list  [{"group_id": 2, "access_level": 4}]
+
+    The case can only land in a customer you have access to — whether it is
+    the override, a mapped customer or the bundle's own, matched by name. The
+    bundle's customer is created when it does not exist only if you may create
+    customers. `acl_grants` is for administrators: anyone else shares the case
+    from its access panel once it is imported, under the usual checks.
     """
     body = request.get_json(silent=True) or {}
 
@@ -200,9 +217,26 @@ def perform_import():
     # is false, rather than trusting the caller to have hidden the option — the
     # check here only exists so the refusal reads as an authorisation failure
     # instead of a validation error.
-    may_create_placeholders = ac_current_user_has_permission(Permissions.server_administrator)
+    is_administrator = ac_current_user_has_permission(Permissions.server_administrator)
+    may_create_placeholders = is_administrator
     if not may_create_placeholders and _requests_placeholder(body.get('principal_mapping')):
         return ac_api_return_access_denied()
+
+    # Granting a group access to a case is otherwise subject to
+    # `case_access_manage` and to every member being able to see the customer;
+    # an import must not skip those checks.
+    if not is_administrator and body.get('acl_grants'):
+        return ac_api_return_access_denied()
+
+    # Same check, and same answer whether the customer exists or not, as
+    # creating a case by hand. The business layer checks it again on the
+    # customer the case actually ends up with.
+    customer_identifier = body.get('customer_id')
+    if customer_identifier is not None:
+        if not isinstance(customer_identifier, int) or isinstance(customer_identifier, bool):
+            return response_api_error('customer_id must be an integer')
+        if not ac_current_user_has_customer_access(customer_identifier):
+            return ac_api_return_access_denied()
 
     try:
         case, report = apply_import(
@@ -210,10 +244,12 @@ def perform_import():
             owner_id=iris_current_user.id,
             principal_decisions=body.get('principal_mapping'),
             lookup_decisions=body.get('lookup_decisions'),
-            customer_identifier=body.get('customer_id'),
+            customer_identifier=customer_identifier,
             group_grants=body.get('acl_grants'),
             may_create_placeholders=may_create_placeholders,
             may_create_vulnerabilities=ac_current_user_can_create_vulnerabilities(),
+            may_use_customer=ac_current_user_has_customer_access,
+            may_create_customers=_may_create_customers(),
         )
     except ObjectNotFoundError:
         return response_api_not_found()

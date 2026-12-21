@@ -44,6 +44,7 @@ from unittest import TestCase
 
 from iris import Iris
 from iris import ADMINISTRATOR_USER_IDENTIFIER
+from iris import IRIS_INITIAL_CUSTOMER_IDENTIFIER
 
 # `Permissions.standard_user` — enough to reach the import endpoints, not enough
 # to mint placeholder accounts.
@@ -868,6 +869,175 @@ class TestsRestCaseTransfer(TestCase):
     # ==================================================================
     # 5. security
     # ==================================================================
+    def _analyst(self, customers=()):
+        analyst = self._subject.create_dummy_user([_IRIS_PERMISSION_STANDARD_USER])
+        if customers:
+            self._subject.create(f'/manage/users/{analyst.get_identifier()}/customers/update',
+                                 {'customers_membership': list(customers)})
+        return analyst
+
+    def _rename_customer(self, archive):
+        """Name a customer this deployment does not have."""
+        lookups = self._read_entry(archive, _LOOKUPS_ENTRY)
+        renamed = f'customer-{uuid.uuid4().hex[:8]}'
+        lookups['customer'][0]['name'] = renamed
+        archive = self._rewrite(
+            archive,
+            lambda name, data: json.dumps(lookups).encode('utf8')
+            if name == _LOOKUPS_ENTRY else data)
+        return archive, renamed
+
+    def _customer_names(self):
+        return [row['customer_name'] for row in self._subject.get('/manage/customers/list').json()['data']]
+
+    def test_a_non_administrator_should_not_import_into_a_customer_they_cannot_access(self):
+        source = self._build_rich_case(self._subject.create_dummy_user())
+        analyst = self._analyst()
+        staged = self._inspect(self._export(source['case_id']), actor=analyst).json()
+        before = self._case_count()
+
+        response = self._apply(staged['staging_token'], actor=analyst)
+
+        self.assertEqual(400, response.status_code)
+        self.assertEqual(before, self._case_count())
+
+    def test_a_non_administrator_should_import_into_a_customer_they_can_access(self):
+        source = self._build_rich_case(self._subject.create_dummy_user())
+        analyst = self._analyst([IRIS_INITIAL_CUSTOMER_IDENTIFIER])
+        staged = self._inspect(self._export(source['case_id']), actor=analyst).json()
+
+        response = self._apply(staged['staging_token'], actor=analyst)
+
+        self.assertEqual(201, response.status_code, response.text)
+        self.assertEqual(IRIS_INITIAL_CUSTOMER_IDENTIFIER, response.json()['client']['customer_id'])
+
+    def test_a_customer_override_the_caller_cannot_access_should_return_403(self):
+        source = self._build_rich_case(self._subject.create_dummy_user())
+        analyst = self._analyst([IRIS_INITIAL_CUSTOMER_IDENTIFIER])
+        other_customer = self._subject.create_dummy_customer()
+        staged = self._inspect(self._export(source['case_id']), actor=analyst).json()
+        before = self._case_count()
+
+        response = self._apply(staged['staging_token'], actor=analyst, customer_id=other_customer)
+
+        self.assertEqual(403, response.status_code)
+        self.assertEqual(before, self._case_count())
+
+    def test_an_unknown_customer_override_should_get_the_answer_of_a_forbidden_one(self):
+        source = self._build_rich_case(self._subject.create_dummy_user())
+        analyst = self._analyst([IRIS_INITIAL_CUSTOMER_IDENTIFIER])
+        staged = self._inspect(self._export(source['case_id']), actor=analyst).json()
+
+        response = self._apply(staged['staging_token'], actor=analyst, customer_id=123456789)
+
+        self.assertEqual(403, response.status_code)
+
+    def test_a_lookup_decision_should_not_map_the_customer_to_one_the_caller_cannot_access(self):
+        source = self._build_rich_case(self._subject.create_dummy_user())
+        archive = self._export(source['case_id'])
+        customer_ref = self._read_entry(archive, _LOOKUPS_ENTRY)['customer'][0]['ref']
+        analyst = self._analyst([IRIS_INITIAL_CUSTOMER_IDENTIFIER])
+        other_customer = self._subject.create_dummy_customer()
+        staged = self._inspect(archive, actor=analyst).json()
+        before = self._case_count()
+
+        response = self._apply(staged['staging_token'], actor=analyst, lookup_decisions={
+            customer_ref: {'action': 'map', 'target_id': other_customer}
+        })
+
+        self.assertEqual(400, response.status_code)
+        self.assertEqual(before, self._case_count())
+
+    def test_the_case_row_should_not_pick_its_customer_through_a_principal_ref(self):
+        # The case row names its customer by ref, and the ref map holds the
+        # principals too. Pointed at the administrator's ref, `client_id`
+        # resolves to user id 1 — which is also the initial customer's id.
+        source = self._build_rich_case(self._subject.create_dummy_user())
+        archive = self._export(source['case_id'])
+        administrator_ref = next(
+            principal['ref'] for principal in self._stage(archive)['principals']
+            if principal['matched_user_id'] == ADMINISTRATOR_USER_IDENTIFIER)
+        document = self._read_entry(archive, 'case.json')
+        document['case']['client_id'] = administrator_ref
+        archive = self._rewrite(
+            archive,
+            lambda name, data: json.dumps(document).encode('utf8') if name == 'case.json' else data)
+
+        customer_identifier = self._subject.create_dummy_customer()
+        analyst = self._analyst([customer_identifier])
+        staged = self._inspect(archive, actor=analyst).json()
+        before = self._case_count()
+
+        response = self._apply(staged['staging_token'], actor=analyst, customer_id=customer_identifier)
+
+        self.assertEqual(400, response.status_code)
+        self.assertEqual(before, self._case_count())
+
+    def test_a_non_administrator_should_not_create_a_customer_on_import(self):
+        source = self._build_rich_case(self._subject.create_dummy_user())
+        archive, renamed = self._rename_customer(self._export(source['case_id']))
+        analyst = self._analyst([IRIS_INITIAL_CUSTOMER_IDENTIFIER])
+        staged = self._inspect(archive, actor=analyst).json()
+
+        response = self._apply(staged['staging_token'], actor=analyst)
+
+        self.assertEqual(400, response.status_code)
+        self.assertNotIn(renamed, self._customer_names())
+
+    def test_a_non_administrator_should_be_able_to_choose_the_customer_instead(self):
+        source = self._build_rich_case(self._subject.create_dummy_user())
+        archive, _ = self._rename_customer(self._export(source['case_id']))
+        analyst = self._analyst([IRIS_INITIAL_CUSTOMER_IDENTIFIER])
+        staged = self._inspect(archive, actor=analyst).json()
+
+        response = self._apply(staged['staging_token'], actor=analyst,
+                               customer_id=IRIS_INITIAL_CUSTOMER_IDENTIFIER)
+
+        self.assertEqual(201, response.status_code, response.text)
+
+    def test_an_administrator_should_still_create_a_missing_customer(self):
+        source = self._build_rich_case(self._subject.create_dummy_user())
+        archive, renamed = self._rename_customer(self._export(source['case_id']))
+
+        imported = self._import(archive)
+
+        created = [entry['name'] for entry in imported['import_report']['created_lookups']]
+        self.assertIn(renamed, created)
+
+    def test_inspect_should_report_a_customer_the_caller_cannot_access_as_if_it_did_not_exist(self):
+        source = self._build_rich_case(self._subject.create_dummy_user())
+        archive = self._export(source['case_id'])
+        renamed_archive, _ = self._rename_customer(archive)
+        analyst = self._analyst()
+
+        existing = self._inspect(archive, actor=analyst).json()['lookups']['customer'][0]
+        missing = self._inspect(renamed_archive, actor=analyst).json()['lookups']['customer'][0]
+
+        self.assertIsNone(existing['matched_id'])
+        for key in ('matched_id', 'will_create', 'requires_decision', 'will_drop'):
+            self.assertEqual(missing[key], existing[key], key)
+
+    def test_inspect_should_match_a_customer_the_caller_can_access(self):
+        source = self._build_rich_case(self._subject.create_dummy_user())
+        analyst = self._analyst([IRIS_INITIAL_CUSTOMER_IDENTIFIER])
+
+        report = self._inspect(self._export(source['case_id']), actor=analyst).json()
+
+        self.assertEqual(IRIS_INITIAL_CUSTOMER_IDENTIFIER, report['lookups']['customer'][0]['matched_id'])
+
+    def test_a_non_administrator_should_not_grant_group_access_on_import(self):
+        source = self._build_rich_case(self._subject.create_dummy_user())
+        analyst = self._analyst([IRIS_INITIAL_CUSTOMER_IDENTIFIER])
+        group_identifier = self._subject.create_dummy_group(_IRIS_PERMISSION_STANDARD_USER)
+        staged = self._inspect(self._export(source['case_id']), actor=analyst).json()
+        before = self._case_count()
+
+        response = self._apply(staged['staging_token'], actor=analyst,
+                               acl_grants=[{'group_id': group_identifier, 'access_level': 4}])
+
+        self.assertEqual(403, response.status_code)
+        self.assertEqual(before, self._case_count())
+
     def test_inspect_should_reject_an_archive_with_a_traversal_entry(self):
         source = self._build_rich_case(self._subject.create_dummy_user())
         archive = self._export(source['case_id'])

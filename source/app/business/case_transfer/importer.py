@@ -57,6 +57,7 @@ from app.business.case_transfer.staging import sweep_expired
 from app.business.case_transfer.staging import transfer_workspace
 from app.datamgmt.case_transfer.transfer_db import commit_transfer
 from app.datamgmt.case_transfer.transfer_db import create_case_row
+from app.datamgmt.case_transfer.transfer_db import lookup_row_exists
 from app.datamgmt.case_transfer.transfer_db import rollback_transfer
 from app.datamgmt.case_transfer.transfer_db import write_case_bundle
 from app.datamgmt.case_transfer.transfer_spec import ENTITIES_BY_KEY
@@ -163,8 +164,13 @@ def _read_documents(archive_path):
     return manifest, case_row, entities, principals, lookups
 
 
-def inspect_upload(stream, owner_id, passphrase=None):
-    """Stage an uploaded archive and report what importing it would do."""
+def inspect_upload(stream, owner_id, passphrase=None, may_use_customer=None, may_create_customers=False):
+    """Stage an uploaded archive and report what importing it would do.
+
+    `may_use_customer` and `may_create_customers` are the caller's rights over
+    customers, as for `apply_import`: the report must not reveal a customer
+    they could not see.
+    """
     sweep_expired()
     workspace = transfer_workspace()
 
@@ -174,7 +180,8 @@ def inspect_upload(stream, owner_id, passphrase=None):
         manifest, case_row, entities, principals, lookups = _read_documents(archive_path)
 
         principal_report = inspect_principals(principals, case_row, entities)
-        lookup_report = inspect_lookups(lookups)
+        lookup_report = inspect_lookups(lookups, may_use_customer=may_use_customer,
+                                        may_create_customers=may_create_customers)
     except BusinessProcessingError:
         workspace.discard()
         raise
@@ -313,8 +320,14 @@ def _restore_blobs(bundle, manifest, datastore_rows):
 
 def apply_import(token, owner_id, principal_decisions=None, lookup_decisions=None,
                  customer_identifier=None, group_grants=None, may_create_placeholders=False,
-                 may_create_vulnerabilities=True):
-    """Turn a staged bundle into a real case. Returns the new `Cases` row."""
+                 may_create_vulnerabilities=True, may_use_customer=None, may_create_customers=False):
+    """Turn a staged bundle into a real case. Returns the new `Cases` row.
+
+    `may_use_customer(customer_id)` says whether the caller may put a case in
+    an existing customer; `may_create_customers` whether the bundle's customer
+    may be created when this instance has none by that name. Both default to
+    refusing.
+    """
     workspace = resolve_workspace(token)
     _assert_owner(workspace, owner_id)
 
@@ -325,7 +338,9 @@ def apply_import(token, owner_id, principal_decisions=None, lookup_decisions=Non
     try:
         lookup_ref_map, created_lookups = resolve_lookups(
             lookups, lookup_decisions, customer_identifier,
-            may_create_vulnerabilities=may_create_vulnerabilities)
+            may_create_vulnerabilities=may_create_vulnerabilities,
+            may_use_customer=may_use_customer,
+            may_create_customers=may_create_customers)
 
         principal_ref_map, principal_report = resolve_principals(
             principals, principal_decisions, owner_id, may_create_placeholders)
@@ -334,8 +349,7 @@ def apply_import(token, owner_id, principal_decisions=None, lookup_decisions=Non
         ref_map.update(lookup_ref_map)
         ref_map.update(principal_ref_map)
 
-        if case_row.get('client_id') and ref_map.get(case_row['client_id']) is None:
-            raise BusinessProcessingError('Could not resolve the customer for this case')
+        _assert_customer_usable(case_row, ref_map, created_lookups, may_use_customer)
 
         case = create_case_row(case_row, ref_map, owner_id, uuid_module.uuid4())
         case.name = _case_name(case_row.get('name'), case.case_id)
@@ -370,6 +384,34 @@ def apply_import(token, owner_id, principal_decisions=None, lookup_decisions=Non
         'principals': principal_report,
         'blobs_restored': len(written_paths),
     }
+
+
+def _assert_customer_usable(case_row, ref_map, created_lookups, may_use_customer):
+    """The case must land in a customer the importer may use.
+
+    The customer the case is written with is whatever the ref map holds for
+    the case row's `client_id`, and that map is fed by the bundle (a name
+    match, and any ref the case row cares to point at — a user's included),
+    by the operator's lookup decisions and by the override. Checked once here,
+    on the id about to be written, so none of those paths is trusted.
+
+    An unknown id and a customer the caller may not use get the same answer,
+    so the import cannot be used to probe customer ids.
+    """
+    client_ref = case_row.get('client_id')
+    customer_id = ref_map.get(client_ref) if isinstance(client_ref, str) else None
+    if customer_id is None:
+        raise BusinessProcessingError('Could not resolve the customer for this case')
+
+    if any(item['lookup'] == 'customer' and item['id'] == customer_id for item in created_lookups):
+        return
+
+    if isinstance(customer_id, int) and not isinstance(customer_id, bool) \
+            and lookup_row_exists('customer', customer_id) \
+            and may_use_customer is not None and may_use_customer(customer_id):
+        return
+
+    raise BusinessProcessingError('Invalid customer ID. Permission denied.')
 
 
 def _grant_access(case, owner_id, group_grants):
