@@ -47,6 +47,7 @@ _PERMISSION_CUSTOM_DASHBOARDS_READ = 0x1000
 _PERMISSION_CUSTOM_DASHBOARDS_WRITE = 0x2000
 _PERMISSION_CUSTOM_DASHBOARDS_SHARE = 0x4000
 _PERMISSION_WAR_ROOMS_READ = 0x8000
+_FULL_PERMISSIONS = 0x1FFFFFFFF
 _DATABASE_URL = f'postgresql+psycopg2://postgres:__MUST_BE_CHANGED__@localhost:{_DB_HOST_PORT}/iris_db'
 
 # On v2.4.22_with_ioc (client 1, case 1, IOC 1 8.8.8.8 of type 79 in case 1):
@@ -266,10 +267,33 @@ class TestsDatabaseMigration(TestCase):
             rows = connection.execute(text('SELECT group_name, group_permissions FROM groups')).all()
         return {row.group_name: row.group_permissions for row in rows}
 
+    def _assert_administrators_reach_every_feature(self):
+        permissions = self._get_group_permissions()
+        subject = Iris()
+        logs = self._docker.extract_logs('app')
+        self.assertEqual(_FULL_PERMISSIONS, permissions['Administrators'], logs)
+        for path in ('/api/v2/alert-clusters', '/api/v2/cluster-rules', '/api/v2/investigation-flows',
+                     '/api/v2/custom-dashboards'):
+            self.assertEqual(200, subject.get(path).status_code, path)
+
+    def test_update_from_v2_4_22_should_let_administrators_reach_every_feature(self):
+        self._docker.compose_up('db')
+        self._dump_database('v2.4.22_empty')
+        self._docker.compose_up()
+
+        self._assert_administrators_reach_every_feature()
+
     def test_update_from_v2_4_29_should_not_fail(self):
         self._docker.compose_up('db')
         self._dump_database('v2.4.29_empty')
         self._docker.compose_up()
+
+    def test_update_from_v2_4_29_should_let_administrators_reach_every_feature(self):
+        self._docker.compose_up('db')
+        self._dump_database('v2.4.29_empty')
+        self._docker.compose_up()
+
+        self._assert_administrators_reach_every_feature()
 
     def test_update_from_v2_4_29_should_give_each_group_the_dashboard_permissions_it_had(self):
         self._docker.compose_up('db')
