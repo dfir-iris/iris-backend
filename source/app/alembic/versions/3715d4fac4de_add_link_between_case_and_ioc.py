@@ -1,7 +1,7 @@
 """Add link between case and IOC
 
 Revision ID: 3715d4fac4de
-Revises: 11aa5b725b8e
+Revises: 94d58a0f89cb
 Create Date: 2024-05-22 16:33:24.146511
 """
 import json
@@ -14,7 +14,7 @@ from app.alembic.alembic_utils import _table_has_column, _has_table
 
 # revision identifiers, used by Alembic.
 revision = '3715d4fac4de'
-down_revision = 'd5a720d1b99b'
+down_revision = '94d58a0f89cb'
 branch_labels = None
 depends_on = None
 
