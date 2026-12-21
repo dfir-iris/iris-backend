@@ -73,10 +73,20 @@ def _read_settings(app) -> Optional[dict]:
     to be one on `app.config['SERVER_SETTINGS']`, and it was removed
     because `app.config` is per-worker. Returns None if the DB is
     unreachable (reporter stays off).
+
+    Also None, logged without a traceback, while `server_settings` is not
+    migrated. The post-init process imports the app, and so lands here,
+    before it runs the migrations: a fresh database has no table yet and
+    one coming from IRIS 2.4 lacks the v3 columns. The gunicorn workers
+    import the app after post-init and read the settings then.
     """
     try:
         with app.app_context():
             from app.business.server_settings import get_srv_settings
+            from app.business.server_settings import server_settings_is_migrated
+            if not server_settings_is_migrated():
+                logger.info('Error reporter left off: server_settings is not migrated yet')
+                return None
             row = get_srv_settings()
             if row is None:
                 return None

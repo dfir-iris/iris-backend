@@ -1,3 +1,4 @@
+from sqlalchemy import inspect
 from sqlalchemy import text
 
 from app.db import db
@@ -7,6 +8,22 @@ from app.schema.marshables import ServerSettingsSchema
 
 def get_srv_settings():
     return ServerSettings.query.first()
+
+
+def server_settings_is_migrated() -> bool:
+    """Whether `server_settings` has every column the model maps.
+
+    Code that runs before the migrations reads settings too: the table is
+    missing on a fresh database and lacks the v3 columns on one coming
+    from IRIS 2.4. Asking the catalog lets it skip the read instead of
+    issuing a SELECT that fails.
+    """
+    table = ServerSettings.__table__
+    inspector = inspect(db.engine)
+    if not inspector.has_table(table.name):
+        return False
+    present = {column['name'] for column in inspector.get_columns(table.name)}
+    return all(column.name in present for column in table.columns)
 
 
 def get_server_settings_as_dict():

@@ -605,12 +605,15 @@ def run_post_init():
 # Error reporter init reads the singleton ServerSettings row, which
 # `run_post_init()` seeds on cold boot. The entrypoint runs post-init
 # to completion before gunicorn starts, so the row is present by the
-# time any worker imports this module. Reads the six error_reporting_*
-# fields and calls sentry_sdk.init(...) if enabled; else installs a
-# null client. Every failure here is logged and swallowed — the
-# reporter is optional and must never block boot, so importing the app
-# against a database that was never initialized (ad-hoc scripts,
-# tests) leaves the reporter disabled instead of raising.
+# time any gunicorn worker imports this module. The post-init process
+# imports it too, before migrating: there the table is missing or
+# predates v3, and the reporter stays off without reading it. Reads the
+# six error_reporting_* fields and calls sentry_sdk.init(...) if
+# enabled; else installs a null client. Every failure here is logged
+# and swallowed — the reporter is optional and must never block boot,
+# so importing the app against a database that was never initialized
+# (ad-hoc scripts, tests) leaves the reporter disabled instead of
+# raising.
 from app.iris_engine.observability.reporter import init_error_reporter_from_settings
 
 init_error_reporter_from_settings(app)

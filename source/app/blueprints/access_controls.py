@@ -411,6 +411,28 @@ def ac_requires_client_access():
     return inner_wrap
 
 
+def _ac_socket_case_identifier(args):
+    """The case a Socket.IO event targets, read off its `case-<id>-...` channel.
+
+    None when there is no usable channel to read: the payload is whatever
+    the client sent, which need not be a dict holding a string, and some
+    events are not client payloads at all (a disconnect handler is given
+    the disconnect reason).
+    """
+    data = args[0] if args else None
+    if not isinstance(data, dict):
+        return None
+
+    channel = data.get('channel')
+    if not isinstance(channel, str):
+        return None
+
+    try:
+        return int(channel.replace('case-', '').split('-')[0])
+    except ValueError:
+        return None
+
+
 def ac_socket_requires(*access_level):
     def inner_wrap(f):
         @wraps(f)
@@ -418,10 +440,8 @@ def ac_socket_requires(*access_level):
             if not is_user_authenticated(request):
                 return redirect(not_authenticated_redirection_url(request.full_path))
 
-            chan_id = args[0].get('channel')
-            if chan_id:
-                case_id = int(chan_id.replace('case-', '').split('-')[0])
-            else:
+            case_id = _ac_socket_case_identifier(args)
+            if case_id is None:
                 return _ac_return_access_denied(caseid=0)
 
             access = ac_fast_check_user_has_case_access(iris_current_user.id, case_id, access_level)
