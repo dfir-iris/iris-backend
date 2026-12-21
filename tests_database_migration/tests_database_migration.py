@@ -45,6 +45,57 @@ _DB_HOST_PORT = os.environ.get('IRIS_DB_HOST_PORT', '5432')
 _PERMISSION_CASE_ACCESS_MANAGE = 0x8000000
 _DATABASE_URL = f'postgresql+psycopg2://postgres:__MUST_BE_CHANGED__@localhost:{_DB_HOST_PORT}/iris_db'
 
+# On v2.4.22_with_ioc (client 1, case 1, IOC 1 8.8.8.8 of type 79 in case 1):
+# IOC 1 shared by cases 1 and 2, IOC 2 in case 1 only, IOC 3 in no case, and
+# assets and events of both cases linked to them and to each other's assets
+_SHARED_IOCS = b'''
+INSERT INTO public.cases (case_id, soc_id, client_id, name, description, open_date, initial_date, user_id, owner_id,
+                          status_id)
+VALUES (2, 'soc2', 1, '#2 - Second', 'Second case', now(), now(), 1, 1, 0);
+INSERT INTO public.ioc (ioc_id, ioc_value, ioc_type_id, ioc_description, ioc_tags, user_id, ioc_tlp_id,
+                        custom_attributes)
+VALUES (2, 'evil.example', 79, '', '', 1, 2, '{}'), (3, 'orphan.example', 79, '', '', 1, 2, '{}');
+INSERT INTO public.ioc_link (ioc_link_id, ioc_id, case_id) VALUES (2, 1, 2), (3, 2, 1);
+INSERT INTO public.case_assets (asset_id, asset_name, asset_type_id, case_id, user_id, asset_description)
+VALUES (1, 'host-a', 1, 1, 1, ''), (2, 'host-b', 1, 2, 1, ''), (3, 'host-a', 1, 2, 1, '');
+INSERT INTO public.ioc_asset_link (ioc_asset_link_id, ioc_id, asset_id) VALUES (1, 1, 1), (2, 1, 2), (3, 2, 2), (4, 3, 1);
+INSERT INTO public.cases_events (event_id, case_id, event_title, event_date, event_added, user_id, event_tz,
+                                 event_date_wtz)
+VALUES (1, 1, 'event of case 1', now(), now(), 1, '+00:00', now()),
+       (2, 2, 'event of case 2', now(), now(), 1, '+00:00', now());
+INSERT INTO public.case_events_ioc (id, event_id, ioc_id, case_id) VALUES (1, 1, 1, 1), (2, 2, 1, 2), (3, 2, 2, 2);
+INSERT INTO public.case_events_assets (id, event_id, asset_id, case_id)
+VALUES (1, 1, 1, 1), (2, 2, 1, 2), (3, 2, 1, 2), (4, 1, 2, 1);
+SELECT setval('public.cases_case_id_seq', 2), setval('public.ioc_ioc_id_seq', 3),
+       setval('public.ioc_link_ioc_link_id_seq', 3), setval('public.case_assets_asset_id_seq', 3),
+       setval('public.ioc_asset_link_ioc_asset_link_id_seq', 4), setval('public.cases_events_event_id_seq', 2),
+       setval('public.case_events_ioc_id_seq', 3), setval('public.case_events_assets_id_seq', 4);
+'''
+
+# On v2.4.22_with_ioc: IOC 1 shared by cases 1, 2 and 3, commented in cases 1 and 2
+_COMMENTED_SHARED_IOC = b'''
+INSERT INTO public.cases (case_id, soc_id, client_id, name, description, open_date, initial_date, user_id, owner_id,
+                          status_id)
+VALUES (2, 'soc2', 1, '#2 - Second', 'Second case', now(), now(), 1, 1, 0),
+       (3, 'soc3', 1, '#3 - Third', 'Third case', now(), now(), 1, 1, 0);
+INSERT INTO public.ioc_link (ioc_link_id, ioc_id, case_id) VALUES (2, 1, 2), (3, 1, 3);
+INSERT INTO public.comments (comment_id, comment_text, comment_date, comment_update_date, comment_user_id,
+                             comment_case_id)
+VALUES (1, 'written in case 1', now(), now(), 1, 1), (2, 'written in case 2', now(), now(), 1, 2);
+INSERT INTO public.ioc_comments (id, comment_id, comment_ioc_id) VALUES (1, 1, 1), (2, 2, 1);
+SELECT setval('public.cases_case_id_seq', 3), setval('public.ioc_link_ioc_link_id_seq', 3),
+       setval('public.comments_comment_id_seq', 2), setval('public.ioc_comments_id_seq', 2);
+'''
+
+_LINKS_ACROSS_CASES = text(
+    'SELECT (SELECT count(*) FROM ioc_asset_link AS link JOIN case_assets AS asset USING (asset_id) '
+    'JOIN ioc USING (ioc_id) WHERE ioc.case_id IS DISTINCT FROM asset.case_id) '
+    '+ (SELECT count(*) FROM case_events_ioc AS link JOIN cases_events AS event USING (event_id) '
+    'JOIN ioc USING (ioc_id) WHERE ioc.case_id IS DISTINCT FROM event.case_id) '
+    '+ (SELECT count(*) FROM case_events_assets AS link JOIN cases_events AS event USING (event_id) '
+    'JOIN case_assets AS asset USING (asset_id) WHERE asset.case_id IS DISTINCT FROM event.case_id)'
+)
+
 
 class TestsDatabaseMigration(TestCase):
 
@@ -100,6 +151,76 @@ class TestsDatabaseMigration(TestCase):
         inspection = inspect(engine)
         logs = self._docker.extract_logs('app')
         self.assertNotIn('ioc_link', inspection.get_table_names(), logs)
+
+    def _run_sql(self, sql):
+        with tempfile.TemporaryFile() as temporary_file:
+            temporary_file.write(sql)
+            temporary_file.seek(0)
+            self._docker.exec(_DB_CONTAINER, temporary_file,
+                              ['psql', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres', '-d', 'iris_db'])
+
+    def test_update_from_v2_4_22_should_bring_the_links_of_shared_iocs_within_their_case_without_losing_any(self):
+        self._docker.compose_up('db')
+        self._dump_database('v2.4.22_with_ioc')
+        self._run_sql(_SHARED_IOCS)
+        self._docker.compose_up()
+
+        engine = create_engine(_DATABASE_URL)
+        with engine.connect() as connection:
+            across = connection.execute(_LINKS_ACROSS_CASES).scalar_one()
+            ioc_asset_links = connection.execute(text(
+                'SELECT asset.asset_name, asset.case_id, ioc.ioc_value, ioc.case_id FROM ioc_asset_link '
+                'JOIN case_assets AS asset USING (asset_id) JOIN ioc USING (ioc_id) ORDER BY 1, 2'
+            )).all()
+            event_assets = connection.execute(text(
+                'SELECT event_id, asset_id FROM case_events_assets ORDER BY 1, 2'
+            )).all()
+        logs = self._docker.extract_logs('app')
+        self.assertEqual(0, across, logs)
+        self.assertEqual([('host-a', 1, '8.8.8.8', 1), ('host-b', 2, '8.8.8.8', 2)],
+                         [tuple(row) for row in ioc_asset_links], logs)
+        self.assertEqual([(1, 1), (2, 3)], [tuple(row) for row in event_assets], logs)
+        # The copies the links were re-pointed and removed from are dropped,
+        # each link removed is logged
+        self.assertNotIn('migration_link_backup', inspect(engine).get_table_names(), logs)
+        for removed in (
+            'IOC-asset link 4 across cases removed: asset 1 of case 1, IOC 3 of no case; '
+            'the asset\'s case has no IOC of that type and value',
+            'IOC-asset link 3 across cases removed: asset 2 of case 2, IOC 2 of case 1; '
+            'the asset\'s case has no IOC of that type and value',
+            'Event-asset link 4 across cases removed: event 1 of case 1, asset 2 of case 2; '
+            'the event\'s case has no asset of that type and name',
+            'Event-asset link 3 across cases removed: event 2 of case 2, asset 1 of case 1; '
+            'the event is linked to asset 3 of its case already',
+            'Event-IOC link 3 across cases removed: event 2 of case 2, IOC 2 of case 1; '
+            'the event\'s case has no IOC of that type and value',
+        ):
+            self.assertIn(removed, logs)
+
+    def test_update_from_v2_4_22_should_keep_the_comments_of_a_shared_ioc_in_every_case(self):
+        self._docker.compose_up('db')
+        self._dump_database('v2.4.22_with_ioc')
+        self._run_sql(_COMMENTED_SHARED_IOC)
+        self._docker.compose_up()
+
+        engine = create_engine(_DATABASE_URL)
+        with engine.connect() as connection:
+            comments = connection.execute(text(
+                'SELECT ioc.case_id, comment.comment_text, comment.comment_case_id FROM ioc_comments '
+                'JOIN comments AS comment USING (comment_id) JOIN ioc ON ioc.ioc_id = ioc_comments.comment_ioc_id '
+                'ORDER BY 1, 2'
+            )).all()
+            unlinked = connection.execute(text(
+                'SELECT count(*) FROM comments WHERE comment_id NOT IN (SELECT comment_id FROM ioc_comments)'
+            )).scalar_one()
+        logs = self._docker.extract_logs('app')
+        # The IOC of case 1 keeps its comments, the copies of cases 2 and 3 get theirs
+        self.assertEqual([
+            (1, 'written in case 1', 1), (1, 'written in case 2', 2),
+            (2, 'written in case 1', 2), (2, 'written in case 2', 2),
+            (3, 'written in case 1', 3), (3, 'written in case 2', 3),
+        ], [tuple(row) for row in comments], logs)
+        self.assertEqual(0, unlinked, logs)
 
     def test_update_from_v2_4_22_should_grant_case_access_manage_to_administrators_only(self):
         self._docker.compose_up('db')

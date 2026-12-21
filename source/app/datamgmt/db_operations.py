@@ -24,11 +24,14 @@ def db_create(element):
     db.session.commit()
 
 
-def create_safe(session, model, **kwargs):
+def create_safe(session, model, defaults=None, **kwargs):
+    # Looks the row up by `kwargs` only. `defaults` are set on creation but
+    # not matched: a seeded row whose description an administrator edited is
+    # found again by its name, instead of being created a second time.
     instance = session.query(model).filter_by(**kwargs).first()
     if instance:
         return False
-    instance = model(**kwargs)
+    instance = model(**kwargs, **(defaults or {}))
     session.add(instance)
     session.commit()
     return True

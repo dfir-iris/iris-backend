@@ -255,8 +255,8 @@ class IocAssetLink(db.Model):
     __tablename__ = 'ioc_asset_link'
 
     ioc_asset_link_id = Column(Integer, primary_key=True)
-    ioc_id = Column(ForeignKey('ioc.ioc_id'), nullable=False)
-    asset_id = Column(ForeignKey('case_assets.asset_id'), nullable=False)
+    ioc_id = Column(ForeignKey('ioc.ioc_id'), nullable=False, index=True)
+    asset_id = Column(ForeignKey('case_assets.asset_id'), nullable=False, index=True)
 
     ioc = relationship('Ioc', back_populates='assets')
     asset = relationship('CaseAssets', back_populates='iocs')
@@ -773,21 +773,3 @@ class CeleryTaskMeta(db.Model):
 
     def __repr__(self):
         return str(self.id) + ' - ' + str(self.user)
-
-
-def create_safe_attr(session, attribute_display_name, attribute_description, attribute_for, attribute_content):
-    cat = CustomAttribute.query.filter(
-        CustomAttribute.attribute_display_name == attribute_display_name,
-        CustomAttribute.attribute_description == attribute_description,
-        CustomAttribute.attribute_for == attribute_for
-    ).first()
-    if cat:
-        return
-
-    instance = CustomAttribute()
-    instance.attribute_display_name = attribute_display_name
-    instance.attribute_description = attribute_description
-    instance.attribute_for = attribute_for
-    instance.attribute_content = attribute_content
-    session.add(instance)
-    session.commit()

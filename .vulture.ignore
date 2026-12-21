@@ -687,3 +687,4 @@ case_graph_db_dismissed_keys  # for the graph suggestions (§4.8 of docs/investi
 ######### docx_generator override (called by DocxGenerator.generate)
 _recursive_rendering  # unused method (source/app/business/reports/docx_rendering.py:51)
 render_level  # unused variable (source/app/business/reports/docx_rendering.py:51)
+render_table  # DocxRenderer override, dispatched by mistletoe's render_map (source/app/business/reports/docx_rendering.py:116)

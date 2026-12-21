@@ -230,17 +230,10 @@ def upgrade():
             # Update our global in-memory map so future checks won't create a second duplicate
             existing_map[key] = new_ioc_id
 
-            # Move ioc_comments to the new ioc
+            # Copy ioc_comments to the new ioc. The old ioc keeps its own, and
+            # every case it was shared with gets a copy: each one showed them all
             if ioc_id in comments_by_ioc:
                 old_comment_links = comments_by_ioc[ioc_id]
-                # Avoid repeated move attempts if we see this ioc again
-                comments_by_ioc[ioc_id] = []
-
-                # Delete links from the old ioc
-                conn.execute(
-                    text("DELETE FROM ioc_comments WHERE comment_ioc_id = :old_ioc_id"),
-                    {"old_ioc_id": ioc_id},
-                )
 
                 # For each old link, create a brand-new comment, then link it
                 insert_comment_query = text(

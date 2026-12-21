@@ -26,6 +26,7 @@ from app.business.access_controls import access_controls_user_accessible_custome
 from app.business.access_controls import access_controls_user_has_customer_scope
 from app.business.alert_clusters import alert_cluster_open_for_rule_alert
 from app.business.alert_clusters import alert_cluster_open_matching
+from app.datamgmt.authorization import RESTRICTED_USER_FIELDS
 from app.datamgmt.filtering import apply_custom_conditions
 from app.datamgmt.filtering import combine_conditions
 from app.db import db
@@ -212,6 +213,52 @@ def _rule_matches_alert(rule: ClusterRule, alert_id: int) -> bool:
         return False
 
 
+def _group_by_attribute(obj, name: str):
+    """Read one attribute named by a `group_by` path. The path is rule
+    author input, so private attributes and the user fields conditions
+    refuse (see `get_field_from_model`) read as missing."""
+    if name.startswith('_') or name in RESTRICTED_USER_FIELDS:
+        return None
+    return getattr(obj, name, None)
+
+
+def _group_by_json(document, path: str):
+    """Walk a JSON document the way `build_json_condition` does: each
+    segment is an object key, or an array index when it is all digits."""
+    value = document
+    for segment in path.split('.'):
+        if isinstance(value, dict):
+            value = value.get(segment)
+        elif isinstance(value, list) and segment.isdecimal() and int(segment) < len(value):
+            value = value[int(segment)]
+        else:
+            return None
+    return value
+
+
+def _group_by_value(alert: Alert, field: str):
+    """The alert's value for one `group_by` field. Fields share the rule
+    conditions' vocabulary — the settings UI offers both from one list —
+    so a dotted field is either a path into one of the alert's JSON
+    documents (`alert_source_content.ioc_ip`) or a column of its related
+    rows (`iocs.ioc_value`, `owner.user`).
+
+    A related collection gives its distinct values, sorted, so the key
+    does not depend on the order IOCs or assets were attached in. An alert
+    with none groups with the other alerts that have none, as a null
+    column does."""
+    head, _, path = field.partition('.')
+    value = _group_by_attribute(alert, head)
+    if not path or value is None:
+        return value
+    if isinstance(value, db.Model):
+        return _group_by_attribute(value, path)
+    if isinstance(value, list) and value and all(isinstance(row, db.Model) for row in value):
+        values = (_group_by_attribute(row, path) for row in value)
+        return sorted({str(v) for v in values if v is not None}) or None
+    return _group_by_json(value, path)
+
+
 def _dedupe_key(alert: Alert, rule: ClusterRule) -> str:
     """Deterministic key from the rule's `group_by` fields on the alert plus
     the rule id and a time bucket. Alerts landing in the same bucket + same
@@ -224,7 +271,7 @@ def _dedupe_key(alert: Alert, rule: ClusterRule) -> str:
 
     key_parts = [str(rule.rule_id)]
     for field in group_by:
-        key_parts.append(f'{field}={getattr(alert, field, None)}')
+        key_parts.append(f'{field}={_group_by_value(alert, field)}')
     if time_window and time_window > 0:
         now = datetime.utcnow()
         bucket = int(now.timestamp() // time_window)

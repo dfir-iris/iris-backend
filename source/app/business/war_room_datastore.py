@@ -250,6 +250,9 @@ def war_room_datastore_delete_folder(war_room_id, folder_id):
     folder = war_room_datastore_get_folder(war_room_id, folder_id)
     if folder.path_is_root:
         raise BusinessProcessingError('Cannot delete root folder')
+    # Read before the commit: the bulk delete below removes the row, and
+    # reloading the expired `folder` afterwards raises ObjectDeletedError.
+    folder_name = folder.path_name
 
     folders = WarRoomDatastorePath.query.filter_by(war_room_id=war_room_id).all()
     folder_ids = _folder_ids_under(folders, folder.path_id)
@@ -271,7 +274,7 @@ def war_room_datastore_delete_folder(war_room_id, folder_id):
         _remove_blob(path)
         call_modules_hook('on_postload_war_room_datastore_file_delete',
                           {'war_room_id': war_room_id, 'file_id': file_id, 'id': file_id})
-    track_activity(f'deleted datastore folder "{folder.path_name}" and its {len(deleted)} file(s)',
+    track_activity(f'deleted datastore folder "{folder_name}" and its {len(deleted)} file(s)',
                    war_room_id=war_room_id)
 
 

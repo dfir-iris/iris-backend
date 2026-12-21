@@ -163,6 +163,89 @@ class TestsRestEvents(TestCase):
         response = self._subject.get(f'/api/v2/cases/{case_identifier}/events/{identifier}').json()
         self.assertEqual([ioc_identifier], response['event_iocs'])
 
+    def test_create_event_with_sync_should_link_its_iocs_to_its_assets(self):
+        case_identifier = self._subject.create_dummy_case()
+        body = {'ioc_type_id': 1, 'ioc_tlp_id': 2, 'ioc_value': '8.8.8.8', 'ioc_description': 'rewrw', 'ioc_tags': ''}
+        ioc_identifier = self._subject.create(f'/api/v2/cases/{case_identifier}/iocs', body).json()['ioc_id']
+        body = {'asset_type_id': 1, 'asset_name': 'admin_laptop_test'}
+        asset_identifier = self._subject.create(f'/api/v2/cases/{case_identifier}/assets', body).json()['asset_id']
+        body = {'event_title': 'title', 'event_category_id': 1,
+                'event_date': '2025-03-26T00:00:00.000', 'event_tz': '+00:00',
+                'event_assets': [asset_identifier], 'event_iocs': [ioc_identifier], 'event_sync_iocs_assets': True}
+        self._subject.create(f'/api/v2/cases/{case_identifier}/events', body)
+        response = self._subject.get(f'/api/v2/cases/{case_identifier}/assets/{asset_identifier}').json()
+        self.assertEqual([ioc_identifier], [ioc['ioc_id'] for ioc in response['iocs']])
+
+    def test_create_event_with_sync_should_not_link_an_ioc_of_another_case_to_its_assets(self):
+        other_case_identifier = self._subject.create_dummy_case()
+        body = {'ioc_type_id': 1, 'ioc_tlp_id': 2, 'ioc_value': '8.8.8.8', 'ioc_description': 'rewrw', 'ioc_tags': ''}
+        ioc_identifier = self._subject.create(f'/api/v2/cases/{other_case_identifier}/iocs', body).json()['ioc_id']
+        case_identifier = self._subject.create_dummy_case()
+        body = {'asset_type_id': 1, 'asset_name': 'admin_laptop_test'}
+        asset_identifier = self._subject.create(f'/api/v2/cases/{case_identifier}/assets', body).json()['asset_id']
+        body = {'event_title': 'title', 'event_category_id': 1,
+                'event_date': '2025-03-26T00:00:00.000', 'event_tz': '+00:00',
+                'event_assets': [asset_identifier], 'event_iocs': [ioc_identifier], 'event_sync_iocs_assets': True}
+        self._subject.create(f'/api/v2/cases/{case_identifier}/events', body)
+        response = self._subject.get(f'/api/v2/cases/{case_identifier}/assets/{asset_identifier}').json()
+        self.assertEqual([], response['iocs'])
+
+    def test_create_event_should_return_400_when_it_links_an_ioc_of_another_case(self):
+        other_case_identifier = self._subject.create_dummy_case()
+        body = {'ioc_type_id': 1, 'ioc_tlp_id': 2, 'ioc_value': '8.8.8.8', 'ioc_description': 'rewrw', 'ioc_tags': ''}
+        ioc_identifier = self._subject.create(f'/api/v2/cases/{other_case_identifier}/iocs', body).json()['ioc_id']
+        case_identifier = self._subject.create_dummy_case()
+        body = {'event_title': 'title', 'event_category_id': 1,
+                'event_date': '2025-03-26T00:00:00.000', 'event_tz': '+00:00',
+                'event_assets': [], 'event_iocs': [ioc_identifier]}
+        response = self._subject.create(f'/api/v2/cases/{case_identifier}/events', body)
+        self.assertEqual(400, response.status_code)
+
+    def test_create_event_should_not_create_the_event_when_it_links_an_asset_of_another_case(self):
+        other_case_identifier = self._subject.create_dummy_case()
+        body = {'asset_type_id': 1, 'asset_name': 'admin_laptop_test'}
+        asset_identifier = self._subject.create(f'/api/v2/cases/{other_case_identifier}/assets', body).json()['asset_id']
+        case_identifier = self._subject.create_dummy_case()
+        body = {'event_title': 'title', 'event_category_id': 1,
+                'event_date': '2025-03-26T00:00:00.000', 'event_tz': '+00:00',
+                'event_assets': [asset_identifier], 'event_iocs': []}
+        response = self._subject.create(f'/api/v2/cases/{case_identifier}/events', body)
+        self.assertEqual(400, response.status_code)
+        response = self._subject.get(f'/api/v2/cases/{case_identifier}/events').json()
+        self.assertEqual([], response['tim'])
+
+    def test_create_event_should_answer_the_same_for_an_asset_of_another_case_and_a_missing_asset(self):
+        other_case_identifier = self._subject.create_dummy_case()
+        body = {'asset_type_id': 1, 'asset_name': 'admin_laptop_test'}
+        asset_identifier = self._subject.create(f'/api/v2/cases/{other_case_identifier}/assets', body).json()['asset_id']
+        case_identifier = self._subject.create_dummy_case()
+        responses = []
+        for identifier in (asset_identifier, _IDENTIFIER_FOR_NONEXISTENT_OBJECT):
+            body = {'event_title': 'title', 'event_category_id': 1,
+                    'event_date': '2025-03-26T00:00:00.000', 'event_tz': '+00:00',
+                    'event_assets': [identifier], 'event_iocs': []}
+            response = self._subject.create(f'/api/v2/cases/{case_identifier}/events', body)
+            responses.append((response.status_code, response.json()['message'].replace(str(identifier), '<id>')))
+        self.assertEqual(responses[0], responses[1])
+
+    def test_update_event_should_leave_the_event_as_it_was_when_it_links_an_ioc_of_another_case(self):
+        other_case_identifier = self._subject.create_dummy_case()
+        body = {'ioc_type_id': 1, 'ioc_tlp_id': 2, 'ioc_value': '8.8.8.8', 'ioc_description': 'rewrw', 'ioc_tags': ''}
+        ioc_identifier = self._subject.create(f'/api/v2/cases/{other_case_identifier}/iocs', body).json()['ioc_id']
+        case_identifier = self._subject.create_dummy_case()
+        body = {'event_title': 'title', 'event_category_id': 1,
+                'event_date': '2025-03-26T00:00:00.000', 'event_tz': '+00:00',
+                'event_assets': [], 'event_iocs': []}
+        identifier = self._subject.create(f'/api/v2/cases/{case_identifier}/events', body).json()['event_id']
+        body = {'event_title': 'new title', 'event_category_id': 1,
+                'event_date': '2025-03-26T00:00:00.000', 'event_tz': '+00:00',
+                'event_assets': [], 'event_iocs': [ioc_identifier]}
+        response = self._subject.update(f'/api/v2/cases/{case_identifier}/events/{identifier}', body)
+        self.assertEqual(400, response.status_code)
+        self.assertIn('event_iocs', response.json()['data'])
+        response = self._subject.get(f'/api/v2/cases/{case_identifier}/events/{identifier}').json()
+        self.assertEqual(('title', []), (response['event_title'], response['event_iocs']))
+
     def test_get_event_should_return_404_when_event_does_not_exist(self):
         case_identifier = self._subject.create_dummy_case()
         response = self._subject.get(f'/api/v2/cases/{case_identifier}/events/{_IDENTIFIER_FOR_NONEXISTENT_OBJECT}')

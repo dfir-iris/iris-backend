@@ -73,6 +73,18 @@ def create_asset(asset, caseid, user_id):
     return asset
 
 
+def get_case_asset_ids(case_identifier, asset_ids) -> set:
+    """The ids among `asset_ids` of assets of the case (by id, never the
+    case's other assets)."""
+    if not asset_ids:
+        return set()
+    rows = db.session.query(CaseAssets.asset_id).filter(
+        CaseAssets.case_id == case_identifier,
+        CaseAssets.asset_id.in_(list(asset_ids))
+    ).all()
+    return {row.asset_id for row in rows}
+
+
 def case_assets_db_exists(asset: CaseAssets):
     assets = CaseAssets.query.filter(
         func.lower(CaseAssets.asset_name) == func.lower(asset.asset_name),
@@ -281,6 +293,25 @@ def delete_ioc_asset_link(asset_id):
     ).delete()
 
 
+def _get_ioc_ids_in_asset_case(ioc_ids, asset_id):
+    """The ids among `ioc_ids` of the IOCs in the same case as the asset.
+    An IOC of another case is never linked, nor told apart from one that
+    does not exist."""
+    if not ioc_ids:
+        return []
+
+    iocs = Ioc.query.with_entities(
+        Ioc.ioc_id
+    ).join(
+        CaseAssets, CaseAssets.case_id == Ioc.case_id
+    ).filter(
+        CaseAssets.asset_id == asset_id,
+        Ioc.ioc_id.in_(list(set(ioc_ids)))
+    ).all()
+
+    return [ioc.ioc_id for ioc in iocs]
+
+
 def set_ioc_links(ioc_list, asset_id):
     if ioc_list is None:
         return False, "Empty IOC list"
@@ -288,13 +319,10 @@ def set_ioc_links(ioc_list, asset_id):
     # Reset IOC list
     delete_ioc_asset_link(asset_id)
 
-    # Ensure that each ioc is unique
-    ioc_list = list(set(ioc_list))
-
-    for ioc in ioc_list:
+    for ioc_id in _get_ioc_ids_in_asset_case(ioc_list, asset_id):
         ial = IocAssetLink()
         ial.asset_id = asset_id
-        ial.ioc_id = ioc
+        ial.ioc_id = ioc_id
 
         db.session.add(ial)
 
@@ -309,10 +337,17 @@ def set_ioc_links(ioc_list, asset_id):
 
 
 def get_linked_iocs_id_from_asset(asset_id):
+    # Only the IOCs of the asset's case, even if a link to another case's
+    # IOC was written before links were checked
     iocs = IocAssetLink.query.with_entities(
         IocAssetLink.ioc_id
+    ).join(
+        IocAssetLink.ioc
+    ).join(
+        IocAssetLink.asset
     ).filter(
-        IocAssetLink.asset_id == asset_id
+        IocAssetLink.asset_id == asset_id,
+        Ioc.case_id == CaseAssets.case_id
     ).all()
 
     return iocs
@@ -329,7 +364,9 @@ def get_linked_iocs_finfo_from_asset(asset_id):
         Ioc.ioc_tlp_id
     ).filter(and_(
         IocAssetLink.asset_id == asset_id,
-        IocAssetLink.ioc_id == Ioc.ioc_id
+        IocAssetLink.ioc_id == Ioc.ioc_id,
+        IocAssetLink.asset_id == CaseAssets.asset_id,
+        Ioc.case_id == CaseAssets.case_id
     )).join(Ioc.ioc_type).all()
 
     return iocs

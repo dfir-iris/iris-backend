@@ -367,7 +367,8 @@ def export_case_assets_json(case_id):
             IocType.type_name,
             Ioc.ioc_description
         ).filter(
-            IocAssetLink.asset_id == row['asset_id']
+            IocAssetLink.asset_id == row['asset_id'],
+            Ioc.case_id == case_id
         ).join(
             IocAssetLink.ioc
         ).join(

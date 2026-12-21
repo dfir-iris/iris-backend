@@ -75,7 +75,7 @@ from app.models.models import ServerSettings
 from app.models.models import TaskStatus
 from app.models.iocs import Tlp
 from app.datamgmt.db_operations import create_safe
-from app.models.models import create_safe_attr
+from app.models.models import CustomAttribute
 from app.business.asset_types import create_asset_type_if_not_exists
 from app.business.customers import customers_get_by_name
 from app.business.customers import customers_create
@@ -334,463 +334,463 @@ def create_safe_db(url):
 def create_safe_hooks():
     # --- Alert
     create_safe(db.session, IrisHook, hook_name='on_postload_alert_create',
-                hook_description='Triggered on alert creation, after commit in DB')
+                defaults={'hook_description': 'Triggered on alert creation, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_postload_alert_delete',
-                hook_description='Triggered on alert deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on alert deletion, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_postload_alert_update',
-                hook_description='Triggered on alert update, after commit in DB')
+                defaults={'hook_description': 'Triggered on alert update, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_postload_alert_resolution_update',
-                hook_description='Triggered on alert resolution update, after commit in DB')
+                defaults={'hook_description': 'Triggered on alert resolution update, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_postload_alert_status_update',
-                hook_description='Triggered on alert status update, after commit in DB')
+                defaults={'hook_description': 'Triggered on alert status update, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_postload_alert_escalate',
-                hook_description='Triggered on alert escalation, after commit in DB')
+                defaults={'hook_description': 'Triggered on alert escalation, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_postload_alert_merge',
-                hook_description='Triggered on alert merge, after commit in DB')
+                defaults={'hook_description': 'Triggered on alert merge, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_postload_alert_unmerge',
-                hook_description='Triggered on alert unmerge, after commit in DB')
+                defaults={'hook_description': 'Triggered on alert unmerge, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_manual_trigger_alert',
-                hook_description='Triggered upon user action')
+                defaults={'hook_description': 'Triggered upon user action'})
 
     # --- Case
     create_safe(db.session, IrisHook, hook_name='on_preload_case_create',
-                hook_description='Triggered on case creation, before commit in DB')
+                defaults={'hook_description': 'Triggered on case creation, before commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_case_create',
-                hook_description='Triggered on case creation, after commit in DB')
+                defaults={'hook_description': 'Triggered on case creation, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_preload_case_delete',
-                hook_description='Triggered on case deletion, before commit in DB')
+                defaults={'hook_description': 'Triggered on case deletion, before commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_case_delete',
-                hook_description='Triggered on case deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on case deletion, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_postload_case_update',
-                hook_description='Triggered on case update, after commit in DB')
+                defaults={'hook_description': 'Triggered on case update, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_manual_trigger_case',
-                hook_description='Triggered upon user action')
+                defaults={'hook_description': 'Triggered upon user action'})
 
     # --- Assets
     create_safe(db.session, IrisHook, hook_name='on_preload_asset_create',
-                hook_description='Triggered on asset creation, before commit in DB')
+                defaults={'hook_description': 'Triggered on asset creation, before commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_asset_create',
-                hook_description='Triggered on asset creation, after commit in DB')
+                defaults={'hook_description': 'Triggered on asset creation, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_preload_asset_update',
-                hook_description='Triggered on asset update, before commit in DB')
+                defaults={'hook_description': 'Triggered on asset update, before commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_asset_update',
-                hook_description='Triggered on asset update, after commit in DB')
+                defaults={'hook_description': 'Triggered on asset update, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_preload_asset_delete',
-                hook_description='Triggered on asset deletion, before commit in DB')
+                defaults={'hook_description': 'Triggered on asset deletion, before commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_asset_delete',
-                hook_description='Triggered on asset deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on asset deletion, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_manual_trigger_asset',
-                hook_description='Triggered upon user action')
+                defaults={'hook_description': 'Triggered upon user action'})
 
     # --- Notes
     create_safe(db.session, IrisHook, hook_name='on_preload_note_create',
-                hook_description='Triggered on note creation, before commit in DB')
+                defaults={'hook_description': 'Triggered on note creation, before commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_note_create',
-                hook_description='Triggered on note creation, after commit in DB')
+                defaults={'hook_description': 'Triggered on note creation, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_preload_note_update',
-                hook_description='Triggered on note update, before commit in DB')
+                defaults={'hook_description': 'Triggered on note update, before commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_note_update',
-                hook_description='Triggered on note update, after commit in DB')
+                defaults={'hook_description': 'Triggered on note update, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_preload_note_delete',
-                hook_description='Triggered on note deletion, before commit in DB')
+                defaults={'hook_description': 'Triggered on note deletion, before commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_note_delete',
-                hook_description='Triggered on note deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on note deletion, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_manual_trigger_note',
-                hook_description='Triggered upon user action')
+                defaults={'hook_description': 'Triggered upon user action'})
 
     # --- iocs
     create_safe(db.session, IrisHook, hook_name='on_preload_ioc_create',
-                hook_description='Triggered on ioc creation, before commit in DB')
+                defaults={'hook_description': 'Triggered on ioc creation, before commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_ioc_create',
-                hook_description='Triggered on ioc creation, after commit in DB')
+                defaults={'hook_description': 'Triggered on ioc creation, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_preload_ioc_update',
-                hook_description='Triggered on ioc update, before commit in DB')
+                defaults={'hook_description': 'Triggered on ioc update, before commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_ioc_update',
-                hook_description='Triggered on ioc update, after commit in DB')
+                defaults={'hook_description': 'Triggered on ioc update, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_preload_ioc_delete',
-                hook_description='Triggered on ioc deletion, before commit in DB')
+                defaults={'hook_description': 'Triggered on ioc deletion, before commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_ioc_delete',
-                hook_description='Triggered on ioc deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on ioc deletion, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_manual_trigger_ioc',
-                hook_description='Triggered upon user action')
+                defaults={'hook_description': 'Triggered upon user action'})
 
     # --- events
     create_safe(db.session, IrisHook, hook_name='on_preload_event_create',
-                hook_description='Triggered on event creation, before commit in DB')
+                defaults={'hook_description': 'Triggered on event creation, before commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_event_create',
-                hook_description='Triggered on event creation, after commit in DB')
+                defaults={'hook_description': 'Triggered on event creation, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_preload_event_duplicate',
-                hook_description='Triggered on event duplication, before commit in DB')
+                defaults={'hook_description': 'Triggered on event duplication, before commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_preload_event_update',
-                hook_description='Triggered on event update, before commit in DB')
+                defaults={'hook_description': 'Triggered on event update, before commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_event_update',
-                hook_description='Triggered on event update, after commit in DB')
+                defaults={'hook_description': 'Triggered on event update, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_preload_event_delete',
-                hook_description='Triggered on event deletion, before commit in DB')
+                defaults={'hook_description': 'Triggered on event deletion, before commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_event_delete',
-                hook_description='Triggered on event deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on event deletion, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_manual_trigger_event',
-                hook_description='Triggered upon user action')
+                defaults={'hook_description': 'Triggered upon user action'})
 
     # --- evidence
     create_safe(db.session, IrisHook, hook_name='on_preload_evidence_create',
-                hook_description='Triggered on evidence creation, before commit in DB')
+                defaults={'hook_description': 'Triggered on evidence creation, before commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_evidence_create',
-                hook_description='Triggered on evidence creation, after commit in DB')
+                defaults={'hook_description': 'Triggered on evidence creation, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_preload_evidence_update',
-                hook_description='Triggered on evidence update, before commit in DB')
+                defaults={'hook_description': 'Triggered on evidence update, before commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_evidence_update',
-                hook_description='Triggered on evidence update, after commit in DB')
+                defaults={'hook_description': 'Triggered on evidence update, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_preload_evidence_delete',
-                hook_description='Triggered on evidence deletion, before commit in DB')
+                defaults={'hook_description': 'Triggered on evidence deletion, before commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_evidence_delete',
-                hook_description='Triggered on evidence deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on evidence deletion, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_manual_trigger_evidence',
-                hook_description='Triggered upon user action')
+                defaults={'hook_description': 'Triggered upon user action'})
 
     # --- case datastore
     create_safe(db.session, IrisHook, hook_name='on_postload_datastore_file_create',
-                hook_description='Triggered on case datastore file upload, after commit in DB')
+                defaults={'hook_description': 'Triggered on case datastore file upload, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_datastore_file_update',
-                hook_description='Triggered on case datastore file update, after commit in DB')
+                defaults={'hook_description': 'Triggered on case datastore file update, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_datastore_file_delete',
-                hook_description='Triggered on case datastore file deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on case datastore file deletion, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_manual_trigger_datastore_file',
-                hook_description='Triggered upon user action')
+                defaults={'hook_description': 'Triggered upon user action'})
 
     # --- tasks
     create_safe(db.session, IrisHook, hook_name='on_preload_task_create',
-                hook_description='Triggered on task creation, before commit in DB')
+                defaults={'hook_description': 'Triggered on task creation, before commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_task_create',
-                hook_description='Triggered on task creation, after commit in DB')
+                defaults={'hook_description': 'Triggered on task creation, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_preload_task_update',
-                hook_description='Triggered on task update, before commit in DB')
+                defaults={'hook_description': 'Triggered on task update, before commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_task_update',
-                hook_description='Triggered on task update, after commit in DB')
+                defaults={'hook_description': 'Triggered on task update, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_preload_task_delete',
-                hook_description='Triggered on task deletion, before commit in DB')
+                defaults={'hook_description': 'Triggered on task deletion, before commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_task_delete',
-                hook_description='Triggered on task deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on task deletion, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_manual_trigger_task',
-                hook_description='Triggered upon user action')
+                defaults={'hook_description': 'Triggered upon user action'})
 
     # --- global tasks
     create_safe(db.session, IrisHook, hook_name='on_preload_global_task_create',
-                hook_description='Triggered on global task creation, before commit in DB')
+                defaults={'hook_description': 'Triggered on global task creation, before commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_global_task_create',
-                hook_description='Triggered on global task creation, after commit in DB')
+                defaults={'hook_description': 'Triggered on global task creation, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_preload_global_task_update',
-                hook_description='Triggered on task update, before commit in DB')
+                defaults={'hook_description': 'Triggered on task update, before commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_global_task_update',
-                hook_description='Triggered on global task update, after commit in DB')
+                defaults={'hook_description': 'Triggered on global task update, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_preload_global_task_delete',
-                hook_description='Triggered on task deletion, before commit in DB')
+                defaults={'hook_description': 'Triggered on task deletion, before commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_global_task_delete',
-                hook_description='Triggered on global task deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on global task deletion, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_manual_trigger_global_task',
-                hook_description='Triggered upon user action')
+                defaults={'hook_description': 'Triggered upon user action'})
 
     # --- reports
     create_safe(db.session, IrisHook, hook_name='on_preload_report_create',
-                hook_description='Triggered on report creation, before generation in DB')
+                defaults={'hook_description': 'Triggered on report creation, before generation in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_report_create',
-                hook_description='Triggered on report creation, before download of the document')
+                defaults={'hook_description': 'Triggered on report creation, before download of the document'})
 
     create_safe(db.session, IrisHook, hook_name='on_preload_activities_report_create',
-                hook_description='Triggered on activities report creation, before generation in DB')
+                defaults={'hook_description': 'Triggered on activities report creation, before generation in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_activities_report_create',
-                hook_description='Triggered on activities report creation, before download of the document')
+                defaults={'hook_description': 'Triggered on activities report creation, before download of the document'})
 
     # --- comments
     create_safe(db.session, IrisHook, hook_name='on_postload_asset_commented',
-                hook_description='Triggered on event commented, after commit in DB')
+                defaults={'hook_description': 'Triggered on event commented, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_asset_comment_update',
-                hook_description='Triggered on event comment update, after commit in DB')
+                defaults={'hook_description': 'Triggered on event comment update, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_asset_comment_delete',
-                hook_description='Triggered on event comment deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on event comment deletion, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_postload_evidence_commented',
-                hook_description='Triggered on evidence commented, after commit in DB')
+                defaults={'hook_description': 'Triggered on evidence commented, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_evidence_comment_update',
-                hook_description='Triggered on evidence comment update, after commit in DB')
+                defaults={'hook_description': 'Triggered on evidence comment update, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_evidence_comment_delete',
-                hook_description='Triggered on evidence comment deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on evidence comment deletion, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_postload_task_commented',
-                hook_description='Triggered on task commented, after commit in DB')
+                defaults={'hook_description': 'Triggered on task commented, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_task_comment_update',
-                hook_description='Triggered on task comment update, after commit in DB')
+                defaults={'hook_description': 'Triggered on task comment update, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_task_comment_delete',
-                hook_description='Triggered on task comment deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on task comment deletion, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_postload_ioc_commented',
-                hook_description='Triggered on IOC commented, after commit in DB')
+                defaults={'hook_description': 'Triggered on IOC commented, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_ioc_comment_update',
-                hook_description='Triggered on IOC comment update, after commit in DB')
+                defaults={'hook_description': 'Triggered on IOC comment update, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_ioc_comment_delete',
-                hook_description='Triggered on IOC comment deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on IOC comment deletion, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_postload_event_commented',
-                hook_description='Triggered on event commented, after commit in DB')
+                defaults={'hook_description': 'Triggered on event commented, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_event_comment_update',
-                hook_description='Triggered on event comment update, after commit in DB')
+                defaults={'hook_description': 'Triggered on event comment update, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_event_comment_delete',
-                hook_description='Triggered on event comment deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on event comment deletion, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_postload_note_commented',
-                hook_description='Triggered on note commented, after commit in DB')
+                defaults={'hook_description': 'Triggered on note commented, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_note_comment_update',
-                hook_description='Triggered on note comment update, after commit in DB')
+                defaults={'hook_description': 'Triggered on note comment update, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_note_comment_delete',
-                hook_description='Triggered on note comment deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on note comment deletion, after commit in DB'})
 
     create_safe(db.session, IrisHook, hook_name='on_postload_alert_commented',
-                hook_description='Triggered on alert commented, after commit in DB')
+                defaults={'hook_description': 'Triggered on alert commented, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_alert_comment_update',
-                hook_description='Triggered on alert comment update, after commit in DB')
+                defaults={'hook_description': 'Triggered on alert comment update, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_alert_comment_delete',
-                hook_description='Triggered on alert comment deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on alert comment deletion, after commit in DB'})
 
     # --- War Room
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_create',
-                hook_description='Triggered on war room creation, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room creation, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_update',
-                hook_description='Triggered on war room update, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room update, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_delete',
-                hook_description='Triggered on war room deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room deletion, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_archive',
-                hook_description='Triggered on war room archival, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room archival, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_unarchive',
-                hook_description='Triggered on war room unarchival, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room unarchival, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_member_add',
-                hook_description='Triggered on war room member addition, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room member addition, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_member_remove',
-                hook_description='Triggered on war room member removal, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room member removal, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_case_attach',
-                hook_description='Triggered on case attachment to a war room, after commit in DB')
+                defaults={'hook_description': 'Triggered on case attachment to a war room, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_case_detach',
-                hook_description='Triggered on case detachment from a war room, after commit in DB')
+                defaults={'hook_description': 'Triggered on case detachment from a war room, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_manual_trigger_war_room',
-                hook_description='Triggered upon user action')
+                defaults={'hook_description': 'Triggered upon user action'})
 
     # --- War Room notes
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_note_create',
-                hook_description='Triggered on war room note creation, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room note creation, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_note_update',
-                hook_description='Triggered on war room note update, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room note update, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_note_delete',
-                hook_description='Triggered on war room note deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room note deletion, after commit in DB'})
 
     # --- War Room tasks
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_task_create',
-                hook_description='Triggered on war room task creation, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room task creation, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_task_update',
-                hook_description='Triggered on war room task update, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room task update, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_task_delete',
-                hook_description='Triggered on war room task deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room task deletion, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_task_close',
-                hook_description='Triggered on war room task close, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room task close, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_task_reopen',
-                hook_description='Triggered on war room task reopen, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room task reopen, after commit in DB'})
 
     # --- War Room chat
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_message_create',
-                hook_description='Triggered on war room chat message creation, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room chat message creation, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_message_update',
-                hook_description='Triggered on war room chat message update, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room chat message update, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_message_delete',
-                hook_description='Triggered on war room chat message deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room chat message deletion, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_reply_create',
-                hook_description='Triggered on war room thread reply creation, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room thread reply creation, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_reaction_toggle',
-                hook_description='Triggered on war room chat reaction toggle, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room chat reaction toggle, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_message_pin',
-                hook_description='Triggered on war room chat message pin/unpin, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room chat message pin/unpin, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_poll_create',
-                hook_description='Triggered on war room chat poll creation, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room chat poll creation, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_poll_vote',
-                hook_description='Triggered on war room chat poll vote, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room chat poll vote, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_poll_close',
-                hook_description='Triggered on war room chat poll close, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room chat poll close, after commit in DB'})
 
     # --- War Room timelines
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_timeline_create',
-                hook_description='Triggered on war room timeline creation, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room timeline creation, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_timeline_update',
-                hook_description='Triggered on war room timeline update, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room timeline update, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_timeline_delete',
-                hook_description='Triggered on war room timeline deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room timeline deletion, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_timeline_event_create',
-                hook_description='Triggered on war room timeline event creation, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room timeline event creation, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_timeline_event_update',
-                hook_description='Triggered on war room timeline event update, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room timeline event update, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_timeline_event_delete',
-                hook_description='Triggered on war room timeline event deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room timeline event deletion, after commit in DB'})
 
     # --- War Room sitreps
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_sitrep_create',
-                hook_description='Triggered on war room sitrep draft creation, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room sitrep draft creation, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_sitrep_update',
-                hook_description='Triggered on war room sitrep update, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room sitrep update, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_sitrep_publish',
-                hook_description='Triggered on war room sitrep publish, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room sitrep publish, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_sitrep_delete',
-                hook_description='Triggered on war room sitrep deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room sitrep deletion, after commit in DB'})
 
     # --- War Room datastore
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_datastore_file_create',
-                hook_description='Triggered on war room datastore file upload, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room datastore file upload, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_datastore_file_delete',
-                hook_description='Triggered on war room datastore file deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room datastore file deletion, after commit in DB'})
 
     # --- War Room decisions
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_decision_create',
-                hook_description='Triggered on war room decision creation, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room decision creation, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_decision_update',
-                hook_description='Triggered on war room decision update, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room decision update, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_decision_vote',
-                hook_description='Triggered on war room decision vote, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room decision vote, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_decision_implement',
-                hook_description='Triggered on war room decision marked implemented, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room decision marked implemented, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_decision_reopen',
-                hook_description='Triggered on war room decision marked not implemented, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room decision marked not implemented, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_decision_delete',
-                hook_description='Triggered on war room decision deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room decision deletion, after commit in DB'})
 
     # --- War Room teams
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_team_create',
-                hook_description='Triggered on war room team creation, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room team creation, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_team_update',
-                hook_description='Triggered on war room team update, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room team update, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_team_delete',
-                hook_description='Triggered on war room team deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room team deletion, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_team_member_add',
-                hook_description='Triggered on war room team member addition, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room team member addition, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_team_member_remove',
-                hook_description='Triggered on war room team member removal, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room team member removal, after commit in DB'})
 
     # --- War Room scope
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_scope_flag_update',
-                hook_description='Triggered on asset flag change from the war room scope, after commit in DB')
+                defaults={'hook_description': 'Triggered on asset flag change from the war room scope, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_staged_object_create',
-                hook_description='Triggered on war room staged object creation, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room staged object creation, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_staged_object_update',
-                hook_description='Triggered on war room staged object update, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room staged object update, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_staged_object_delete',
-                hook_description='Triggered on war room staged object deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room staged object deletion, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_staged_object_push',
-                hook_description='Triggered on war room staged object push to cases, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room staged object push to cases, after commit in DB'})
 
     # --- War Room task fan-out and note shares
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_task_fan_out_create',
-                hook_description='Triggered on war room task fan-out to cases, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room task fan-out to cases, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_task_fan_out_delete',
-                hook_description='Triggered on war room task unlinked from a case, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room task unlinked from a case, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_note_share_create',
-                hook_description='Triggered on war room note share creation, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room note share creation, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_note_share_update',
-                hook_description='Triggered on war room note share update, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room note share update, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_note_share_delete',
-                hook_description='Triggered on war room note share deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room note share deletion, after commit in DB'})
 
     # --- War Room vulnerabilities
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_vulnerability_track',
-                hook_description='Triggered on vulnerability tracked by a war room, after commit in DB')
+                defaults={'hook_description': 'Triggered on vulnerability tracked by a war room, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_vulnerability_update',
-                hook_description='Triggered on war room tracked vulnerability note update, after commit in DB')
+                defaults={'hook_description': 'Triggered on war room tracked vulnerability note update, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_war_room_vulnerability_untrack',
-                hook_description='Triggered on vulnerability no longer tracked by a war room, after commit in DB')
+                defaults={'hook_description': 'Triggered on vulnerability no longer tracked by a war room, after commit in DB'})
 
     # --- Vulnerability catalogue
     create_safe(db.session, IrisHook, hook_name='on_postload_vulnerability_create',
-                hook_description='Triggered on vulnerability catalogue entry creation, after commit in DB')
+                defaults={'hook_description': 'Triggered on vulnerability catalogue entry creation, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_vulnerability_update',
-                hook_description='Triggered on vulnerability catalogue entry update (cve.org sync included), after commit in DB')
+                defaults={'hook_description': 'Triggered on vulnerability catalogue entry update (cve.org sync included), after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_vulnerability_delete',
-                hook_description='Triggered on vulnerability catalogue entry deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on vulnerability catalogue entry deletion, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_vulnerability_merge',
-                hook_description='Triggered on vulnerability catalogue entry merge, after commit in DB')
+                defaults={'hook_description': 'Triggered on vulnerability catalogue entry merge, after commit in DB'})
 
     # --- Vulnerability findings
     create_safe(db.session, IrisHook, hook_name='on_postload_vulnerability_finding_create',
-                hook_description='Triggered on vulnerability finding recorded on case or registry assets, after commit in DB')
+                defaults={'hook_description': 'Triggered on vulnerability finding recorded on case or registry assets, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_vulnerability_finding_update',
-                hook_description='Triggered on vulnerability finding update, after commit in DB')
+                defaults={'hook_description': 'Triggered on vulnerability finding update, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_vulnerability_finding_delete',
-                hook_description='Triggered on vulnerability finding deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on vulnerability finding deletion, after commit in DB'})
 
     # --- Alert clusters
     create_safe(db.session, IrisHook, hook_name='on_postload_alert_cluster_create',
-                hook_description='Triggered on alert cluster creation, after commit in DB')
+                defaults={'hook_description': 'Triggered on alert cluster creation, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_alert_cluster_update',
-                hook_description='Triggered on alert cluster update, after commit in DB')
+                defaults={'hook_description': 'Triggered on alert cluster update, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_alert_cluster_delete',
-                hook_description='Triggered on alert cluster deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on alert cluster deletion, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_alert_cluster_alert_add',
-                hook_description='Triggered on alert(s) linked to an alert cluster, after commit in DB')
+                defaults={'hook_description': 'Triggered on alert(s) linked to an alert cluster, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_alert_cluster_alert_remove',
-                hook_description='Triggered on alert unlinked from an alert cluster, after commit in DB')
+                defaults={'hook_description': 'Triggered on alert unlinked from an alert cluster, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_alert_cluster_escalate',
-                hook_description='Triggered on alert cluster escalation to a case, after commit in DB')
+                defaults={'hook_description': 'Triggered on alert cluster escalation to a case, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_alert_cluster_merge',
-                hook_description='Triggered on alert cluster merge into an existing case, after commit in DB')
+                defaults={'hook_description': 'Triggered on alert cluster merge into an existing case, after commit in DB'})
 
     # --- Notifications
     create_safe(db.session, IrisHook, hook_name='on_postload_notification_create',
-                hook_description='Triggered when a user receives an in-app notification, after commit in DB')
+                defaults={'hook_description': 'Triggered when a user receives an in-app notification, after commit in DB'})
 
     # --- AI workflows
     create_safe(db.session, IrisHook, hook_name='on_postload_ai_workflow_run_complete',
-                hook_description='Triggered when an AI workflow run ends (succeeded, failed or cancelled)')
+                defaults={'hook_description': 'Triggered when an AI workflow run ends (succeeded, failed or cancelled)'})
     create_safe(db.session, IrisHook, hook_name='on_postload_ai_suggestion_create',
-                hook_description='Triggered when an AI workflow creates a suggestion, after commit in DB')
+                defaults={'hook_description': 'Triggered when an AI workflow creates a suggestion, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_ai_suggestion_accept',
-                hook_description='Triggered when an analyst accepts or answers an AI suggestion, after commit in DB')
+                defaults={'hook_description': 'Triggered when an analyst accepts or answers an AI suggestion, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_ai_suggestion_dismiss',
-                hook_description='Triggered when an analyst dismisses an AI suggestion, after commit in DB')
+                defaults={'hook_description': 'Triggered when an analyst dismisses an AI suggestion, after commit in DB'})
 
     # --- Investigation graph
     create_safe(db.session, IrisHook, hook_name='on_postload_graph_edge_create',
-                hook_description='Triggered on investigation graph edge creation, after commit in DB')
+                defaults={'hook_description': 'Triggered on investigation graph edge creation, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_graph_edge_update',
-                hook_description='Triggered on investigation graph edge update, after commit in DB')
+                defaults={'hook_description': 'Triggered on investigation graph edge update, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_graph_edge_delete',
-                hook_description='Triggered on investigation graph edge deletion, after commit in DB')
+                defaults={'hook_description': 'Triggered on investigation graph edge deletion, after commit in DB'})
     create_safe(db.session, IrisHook, hook_name='on_postload_graph_node_create',
-                hook_description='Triggered on investigation graph free node creation, after commit in DB')
+                defaults={'hook_description': 'Triggered on investigation graph free node creation, after commit in DB'})
 
 
 def create_safe_languages():
@@ -801,48 +801,48 @@ def create_safe_languages():
 
     """
     # Create new Language objects for each language
-    create_safe(db.session, Languages, name="french", code="FR")
-    create_safe(db.session, Languages, name="english", code="EN")
-    create_safe(db.session, Languages, name="german", code="DE")
-    create_safe(db.session, Languages, name="bulgarian", code="BG")
-    create_safe(db.session, Languages, name="croatian", code="HR")
-    create_safe(db.session, Languages, name="danish", code="DK")
-    create_safe(db.session, Languages, name="dutch", code="NL")
-    create_safe(db.session, Languages, name="estonian", code="EE")
-    create_safe(db.session, Languages, name="finnish", code="FI")
-    create_safe(db.session, Languages, name="greek", code="GR")
-    create_safe(db.session, Languages, name="hungarian", code="HU")
-    create_safe(db.session, Languages, name="irish", code="IE")
-    create_safe(db.session, Languages, name="italian", code="IT")
-    create_safe(db.session, Languages, name="latvian", code="LV")
-    create_safe(db.session, Languages, name="lithuanian", code="LT")
-    create_safe(db.session, Languages, name="maltese", code="MT")
-    create_safe(db.session, Languages, name="polish", code="PL")
-    create_safe(db.session, Languages, name="portuguese", code="PT")
-    create_safe(db.session, Languages, name="romanian", code="RO")
-    create_safe(db.session, Languages, name="slovak", code="SK")
-    create_safe(db.session, Languages, name="slovenian", code="SI")
-    create_safe(db.session, Languages, name="spanish", code="ES")
-    create_safe(db.session, Languages, name="swedish", code="SE")
-    create_safe(db.session, Languages, name="indian", code="IN")
-    create_safe(db.session, Languages, name="chinese", code="CN")
-    create_safe(db.session, Languages, name="korean", code="KR")
-    create_safe(db.session, Languages, name="arabic", code="AR")
-    create_safe(db.session, Languages, name="japanese", code="JP")
-    create_safe(db.session, Languages, name="turkish", code="TR")
-    create_safe(db.session, Languages, name="vietnamese", code="VN")
-    create_safe(db.session, Languages, name="thai", code="TH")
-    create_safe(db.session, Languages, name="hebrew", code="IL")
-    create_safe(db.session, Languages, name="czech", code="CZ")
-    create_safe(db.session, Languages, name="norwegian", code="NO")
-    create_safe(db.session, Languages, name="brazilian", code="BR")
-    create_safe(db.session, Languages, name="ukrainian", code="UA")
-    create_safe(db.session, Languages, name="catalan", code="CA")
-    create_safe(db.session, Languages, name="serbian", code="RS")
-    create_safe(db.session, Languages, name="persian", code="IR")
-    create_safe(db.session, Languages, name="afrikaans", code="ZA")
-    create_safe(db.session, Languages, name="albanian", code="AL")
-    create_safe(db.session, Languages, name="armenian", code="AM")
+    create_safe(db.session, Languages, name="french", defaults={'code': "FR"})
+    create_safe(db.session, Languages, name="english", defaults={'code': "EN"})
+    create_safe(db.session, Languages, name="german", defaults={'code': "DE"})
+    create_safe(db.session, Languages, name="bulgarian", defaults={'code': "BG"})
+    create_safe(db.session, Languages, name="croatian", defaults={'code': "HR"})
+    create_safe(db.session, Languages, name="danish", defaults={'code': "DK"})
+    create_safe(db.session, Languages, name="dutch", defaults={'code': "NL"})
+    create_safe(db.session, Languages, name="estonian", defaults={'code': "EE"})
+    create_safe(db.session, Languages, name="finnish", defaults={'code': "FI"})
+    create_safe(db.session, Languages, name="greek", defaults={'code': "GR"})
+    create_safe(db.session, Languages, name="hungarian", defaults={'code': "HU"})
+    create_safe(db.session, Languages, name="irish", defaults={'code': "IE"})
+    create_safe(db.session, Languages, name="italian", defaults={'code': "IT"})
+    create_safe(db.session, Languages, name="latvian", defaults={'code': "LV"})
+    create_safe(db.session, Languages, name="lithuanian", defaults={'code': "LT"})
+    create_safe(db.session, Languages, name="maltese", defaults={'code': "MT"})
+    create_safe(db.session, Languages, name="polish", defaults={'code': "PL"})
+    create_safe(db.session, Languages, name="portuguese", defaults={'code': "PT"})
+    create_safe(db.session, Languages, name="romanian", defaults={'code': "RO"})
+    create_safe(db.session, Languages, name="slovak", defaults={'code': "SK"})
+    create_safe(db.session, Languages, name="slovenian", defaults={'code': "SI"})
+    create_safe(db.session, Languages, name="spanish", defaults={'code': "ES"})
+    create_safe(db.session, Languages, name="swedish", defaults={'code': "SE"})
+    create_safe(db.session, Languages, name="indian", defaults={'code': "IN"})
+    create_safe(db.session, Languages, name="chinese", defaults={'code': "CN"})
+    create_safe(db.session, Languages, name="korean", defaults={'code': "KR"})
+    create_safe(db.session, Languages, name="arabic", defaults={'code': "AR"})
+    create_safe(db.session, Languages, name="japanese", defaults={'code': "JP"})
+    create_safe(db.session, Languages, name="turkish", defaults={'code': "TR"})
+    create_safe(db.session, Languages, name="vietnamese", defaults={'code': "VN"})
+    create_safe(db.session, Languages, name="thai", defaults={'code': "TH"})
+    create_safe(db.session, Languages, name="hebrew", defaults={'code': "IL"})
+    create_safe(db.session, Languages, name="czech", defaults={'code': "CZ"})
+    create_safe(db.session, Languages, name="norwegian", defaults={'code': "NO"})
+    create_safe(db.session, Languages, name="brazilian", defaults={'code': "BR"})
+    create_safe(db.session, Languages, name="ukrainian", defaults={'code': "UA"})
+    create_safe(db.session, Languages, name="catalan", defaults={'code': "CA"})
+    create_safe(db.session, Languages, name="serbian", defaults={'code': "RS"})
+    create_safe(db.session, Languages, name="persian", defaults={'code': "IR"})
+    create_safe(db.session, Languages, name="afrikaans", defaults={'code': "ZA"})
+    create_safe(db.session, Languages, name="albanian", defaults={'code': "AL"})
+    create_safe(db.session, Languages, name="armenian", defaults={'code': "AM"})
 
 
 def create_safe_events_cats():
@@ -894,11 +894,11 @@ def create_safe_task_status():
 
     """
     # Create new TaskStatus objects for each status
-    create_safe(db.session, TaskStatus, status_name='To do', status_description="", status_bscolor="danger")
-    create_safe(db.session, TaskStatus, status_name='In progress', status_description="", status_bscolor="warning")
-    create_safe(db.session, TaskStatus, status_name='On hold', status_description="", status_bscolor="muted")
-    create_safe(db.session, TaskStatus, status_name='Done', status_description="", status_bscolor="success")
-    create_safe(db.session, TaskStatus, status_name='Canceled', status_description="", status_bscolor="muted")
+    create_safe(db.session, TaskStatus, status_name='To do', defaults={'status_description': "", 'status_bscolor': "danger"})
+    create_safe(db.session, TaskStatus, status_name='In progress', defaults={'status_description': "", 'status_bscolor': "warning"})
+    create_safe(db.session, TaskStatus, status_name='On hold', defaults={'status_description': "", 'status_bscolor': "muted"})
+    create_safe(db.session, TaskStatus, status_name='Done', defaults={'status_description': "", 'status_bscolor': "success"})
+    create_safe(db.session, TaskStatus, status_name='Canceled', defaults={'status_description': "", 'status_bscolor': "muted"})
 
 
 def create_safe_severities():
@@ -909,12 +909,12 @@ def create_safe_severities():
 
     """
     # Create new Severity objects for each severity level
-    create_safe(db.session, Severity, severity_name='Unspecified', severity_description="Unspecified")
-    create_safe(db.session, Severity, severity_name='Informational', severity_description="Informational")
-    create_safe(db.session, Severity, severity_name='Low', severity_description="Low")
-    create_safe(db.session, Severity, severity_name='Medium', severity_description="Medium")
-    create_safe(db.session, Severity, severity_name='High', severity_description="High")
-    create_safe(db.session, Severity, severity_name='Critical', severity_description="Critical")
+    create_safe(db.session, Severity, severity_name='Unspecified', defaults={'severity_description': "Unspecified"})
+    create_safe(db.session, Severity, severity_name='Informational', defaults={'severity_description': "Informational"})
+    create_safe(db.session, Severity, severity_name='Low', defaults={'severity_description': "Low"})
+    create_safe(db.session, Severity, severity_name='Medium', defaults={'severity_description': "Medium"})
+    create_safe(db.session, Severity, severity_name='High', defaults={'severity_description': "High"})
+    create_safe(db.session, Severity, severity_name='Critical', defaults={'severity_description': "Critical"})
 
 
 def create_safe_alert_status():
@@ -925,27 +925,27 @@ def create_safe_alert_status():
 
     """
     # Create new AlertStatus objects for each status
-    create_safe(db.session, AlertStatus, status_name='Unspecified', status_description="Unspecified")
-    create_safe(db.session, AlertStatus, status_name='New', status_description="Alert is new and unassigned")
-    create_safe(db.session, AlertStatus, status_name='Assigned', status_description="Alert is assigned to a user and "
-                                                                                    "pending investigation")
-    create_safe(db.session, AlertStatus, status_name='In progress', status_description="Alert is being investigated")
-    create_safe(db.session, AlertStatus, status_name='Pending', status_description="Alert is in a pending state")
-    create_safe(db.session, AlertStatus, status_name='Closed', status_description="Alert closed, no action taken")
-    create_safe(db.session, AlertStatus, status_name='Merged', status_description="Alert merged into an existing case")
-    create_safe(db.session, AlertStatus, status_name='Escalated', status_description="Alert converted to a new case")
+    create_safe(db.session, AlertStatus, status_name='Unspecified', defaults={'status_description': "Unspecified"})
+    create_safe(db.session, AlertStatus, status_name='New', defaults={'status_description': "Alert is new and unassigned"})
+    create_safe(db.session, AlertStatus, status_name='Assigned',
+                defaults={'status_description': "Alert is assigned to a user and pending investigation"})
+    create_safe(db.session, AlertStatus, status_name='In progress', defaults={'status_description': "Alert is being investigated"})
+    create_safe(db.session, AlertStatus, status_name='Pending', defaults={'status_description': "Alert is in a pending state"})
+    create_safe(db.session, AlertStatus, status_name='Closed', defaults={'status_description': "Alert closed, no action taken"})
+    create_safe(db.session, AlertStatus, status_name='Merged', defaults={'status_description': "Alert merged into an existing case"})
+    create_safe(db.session, AlertStatus, status_name='Escalated', defaults={'status_description': "Alert converted to a new case"})
 
 
 def create_safe_alert_cluster_status():
     """Seed the AlertClusterStatus lookup. Idempotent — safe to re-run at boot."""
     create_safe(db.session, AlertClusterStatus, status_name='Open',
-                status_description='Alert cluster is open and receiving alerts')
+                defaults={'status_description': 'Alert cluster is open and receiving alerts'})
     create_safe(db.session, AlertClusterStatus, status_name='Investigating',
-                status_description='Alert cluster is being investigated by an analyst')
+                defaults={'status_description': 'Alert cluster is being investigated by an analyst'})
     create_safe(db.session, AlertClusterStatus, status_name='Dismissed',
-                status_description='Alert cluster closed with no further action')
+                defaults={'status_description': 'Alert cluster closed with no further action'})
     create_safe(db.session, AlertClusterStatus, status_name='Escalated',
-                status_description='Alert cluster escalated to a case')
+                defaults={'status_description': 'Alert cluster escalated to a case'})
 
 
 def create_safe_evidence_types():
@@ -956,80 +956,80 @@ def create_safe_evidence_types():
 
     """
     # Create new EvidenceType objects for each status
-    create_safe(db.session, EvidenceTypes, name='Unspecified', description="Unspecified")
+    create_safe(db.session, EvidenceTypes, name='Unspecified', defaults={'description': "Unspecified"})
 
-    create_safe(db.session, EvidenceTypes, name='HDD image - Generic', description="Generic copy of an hard drive")
-    create_safe(db.session, EvidenceTypes, name='HDD image - DD - Other', description="DD copy of an hard drive")
-    create_safe(db.session, EvidenceTypes, name='HDD image - DD - Windows', description="DD copy of an hard drive")
-    create_safe(db.session, EvidenceTypes, name='HDD image - DD - Unix', description="DD copy of an hard drive")
-    create_safe(db.session, EvidenceTypes, name='HDD image - DD - MacOS', description="DD copy of an hard drive")
+    create_safe(db.session, EvidenceTypes, name='HDD image - Generic', defaults={'description': "Generic copy of an hard drive"})
+    create_safe(db.session, EvidenceTypes, name='HDD image - DD - Other', defaults={'description': "DD copy of an hard drive"})
+    create_safe(db.session, EvidenceTypes, name='HDD image - DD - Windows', defaults={'description': "DD copy of an hard drive"})
+    create_safe(db.session, EvidenceTypes, name='HDD image - DD - Unix', defaults={'description': "DD copy of an hard drive"})
+    create_safe(db.session, EvidenceTypes, name='HDD image - DD - MacOS', defaults={'description': "DD copy of an hard drive"})
 
-    create_safe(db.session, EvidenceTypes, name='HDD image - E01 - Other', description="E01 acquisition of an hard drive")
-    create_safe(db.session, EvidenceTypes, name='HDD image - E01 - Windows', description="E01 acquisition of an hard drive")
-    create_safe(db.session, EvidenceTypes, name='HDD image - E01 - Unix', description="E01 acquisition of an hard drive")
-    create_safe(db.session, EvidenceTypes, name='HDD image - E01 - MacOS', description="E01 acquisition of an hard drive")
+    create_safe(db.session, EvidenceTypes, name='HDD image - E01 - Other', defaults={'description': "E01 acquisition of an hard drive"})
+    create_safe(db.session, EvidenceTypes, name='HDD image - E01 - Windows', defaults={'description': "E01 acquisition of an hard drive"})
+    create_safe(db.session, EvidenceTypes, name='HDD image - E01 - Unix', defaults={'description': "E01 acquisition of an hard drive"})
+    create_safe(db.session, EvidenceTypes, name='HDD image - E01 - MacOS', defaults={'description': "E01 acquisition of an hard drive"})
 
-    create_safe(db.session, EvidenceTypes, name='HDD image - AFF4 - Other', description="AFF4 acquisition of an hard drive")
-    create_safe(db.session, EvidenceTypes, name='HDD image - AFF4 - Windows', description="AFF4 acquisition of an hard drive")
-    create_safe(db.session, EvidenceTypes, name='HDD image - AFF4 - Unix', description="AFF4 acquisition of an hard drive")
-    create_safe(db.session, EvidenceTypes, name='HDD image - AFF4 - MacOS', description="AFF4 acquisition of an hard drive")
+    create_safe(db.session, EvidenceTypes, name='HDD image - AFF4 - Other', defaults={'description': "AFF4 acquisition of an hard drive"})
+    create_safe(db.session, EvidenceTypes, name='HDD image - AFF4 - Windows', defaults={'description': "AFF4 acquisition of an hard drive"})
+    create_safe(db.session, EvidenceTypes, name='HDD image - AFF4 - Unix', defaults={'description': "AFF4 acquisition of an hard drive"})
+    create_safe(db.session, EvidenceTypes, name='HDD image - AFF4 - MacOS', defaults={'description': "AFF4 acquisition of an hard drive"})
 
-    create_safe(db.session, EvidenceTypes, name='SSD image - Generic', description="Generic copy of an solid state drive")
-    create_safe(db.session, EvidenceTypes, name='SSD image - DD - Other', description="DD copy of an solid state drive")
-    create_safe(db.session, EvidenceTypes, name='SSD image - DD - Windows', description="DD copy of an solid state drive")
-    create_safe(db.session, EvidenceTypes, name='SSD image - DD - Unix', description="DD copy of an solid state drive")
-    create_safe(db.session, EvidenceTypes, name='SSD image - DD - MacOS', description="DD copy of an solid state drive")
+    create_safe(db.session, EvidenceTypes, name='SSD image - Generic', defaults={'description': "Generic copy of an solid state drive"})
+    create_safe(db.session, EvidenceTypes, name='SSD image - DD - Other', defaults={'description': "DD copy of an solid state drive"})
+    create_safe(db.session, EvidenceTypes, name='SSD image - DD - Windows', defaults={'description': "DD copy of an solid state drive"})
+    create_safe(db.session, EvidenceTypes, name='SSD image - DD - Unix', defaults={'description': "DD copy of an solid state drive"})
+    create_safe(db.session, EvidenceTypes, name='SSD image - DD - MacOS', defaults={'description': "DD copy of an solid state drive"})
 
-    create_safe(db.session, EvidenceTypes, name='SSD image - E01 - Other', description="EO1 copy of a solid state drive")
-    create_safe(db.session, EvidenceTypes, name='SSD image - E01 - Windows', description="EO1 copy of a solid state drive")
-    create_safe(db.session, EvidenceTypes, name='SSD image - E01 - Unix', description="EO1 copy of a solid state drive")
-    create_safe(db.session, EvidenceTypes, name='SSD image - E01 - MacOS', description="EO1 copy of MacOS on a solid state drive")
+    create_safe(db.session, EvidenceTypes, name='SSD image - E01 - Other', defaults={'description': "EO1 copy of a solid state drive"})
+    create_safe(db.session, EvidenceTypes, name='SSD image - E01 - Windows', defaults={'description': "EO1 copy of a solid state drive"})
+    create_safe(db.session, EvidenceTypes, name='SSD image - E01 - Unix', defaults={'description': "EO1 copy of a solid state drive"})
+    create_safe(db.session, EvidenceTypes, name='SSD image - E01 - MacOS', defaults={'description': "EO1 copy of MacOS on a solid state drive"})
 
-    create_safe(db.session, EvidenceTypes, name='SSD image - AFF4 - Other', description="AFF4 copy of an solid state drive")
-    create_safe(db.session, EvidenceTypes, name='SSD image - AFF4 - Windows', description="AFF4 copy of an solid state drive")
-    create_safe(db.session, EvidenceTypes, name='SSD image - AFF4 - Unix', description="AFF4 copy of an solid state drive")
-    create_safe(db.session, EvidenceTypes, name='SSD image - AFF4 - MacOS', description="AFF4 copy of an solid state drive")
+    create_safe(db.session, EvidenceTypes, name='SSD image - AFF4 - Other', defaults={'description': "AFF4 copy of an solid state drive"})
+    create_safe(db.session, EvidenceTypes, name='SSD image - AFF4 - Windows', defaults={'description': "AFF4 copy of an solid state drive"})
+    create_safe(db.session, EvidenceTypes, name='SSD image - AFF4 - Unix', defaults={'description': "AFF4 copy of an solid state drive"})
+    create_safe(db.session, EvidenceTypes, name='SSD image - AFF4 - MacOS', defaults={'description': "AFF4 copy of an solid state drive"})
 
-    create_safe(db.session, EvidenceTypes, name='VM image - Generic', description="Generic copy of a VM ")
-    create_safe(db.session, EvidenceTypes, name='VM image - Linux Server', description="Copy of a Linux Server VM")
-    create_safe(db.session, EvidenceTypes, name='VM image - Windows Server', description="Copy of a Windows Server VM")
-    create_safe(db.session, EvidenceTypes, name='VM image - Windows Server', description="Copy of a Windows Server VM")
+    create_safe(db.session, EvidenceTypes, name='VM image - Generic', defaults={'description': "Generic copy of a VM "})
+    create_safe(db.session, EvidenceTypes, name='VM image - Linux Server', defaults={'description': "Copy of a Linux Server VM"})
+    create_safe(db.session, EvidenceTypes, name='VM image - Windows Server', defaults={'description': "Copy of a Windows Server VM"})
+    create_safe(db.session, EvidenceTypes, name='VM image - Windows Server', defaults={'description': "Copy of a Windows Server VM"})
 
-    create_safe(db.session, EvidenceTypes, name='Phone Image - Android', description="Copy of an Android phone")
-    create_safe(db.session, EvidenceTypes, name='Phone Image - iPhone', description="Copy of an iPhone")
-    create_safe(db.session, EvidenceTypes, name='Phone backup - Android (adb)', description="adb backup of an Android")
-    create_safe(db.session, EvidenceTypes, name='Phone backup - iPhone (iTunes)', description="iTunes backup of an iPhone")
+    create_safe(db.session, EvidenceTypes, name='Phone Image - Android', defaults={'description': "Copy of an Android phone"})
+    create_safe(db.session, EvidenceTypes, name='Phone Image - iPhone', defaults={'description': "Copy of an iPhone"})
+    create_safe(db.session, EvidenceTypes, name='Phone backup - Android (adb)', defaults={'description': "adb backup of an Android"})
+    create_safe(db.session, EvidenceTypes, name='Phone backup - iPhone (iTunes)', defaults={'description': "iTunes backup of an iPhone"})
 
-    create_safe(db.session, EvidenceTypes, name='Tablet Image - Android', description="Copy of an Android tablet")
-    create_safe(db.session, EvidenceTypes, name='Tablet Image - iPad', description="Copy of an iPad tablet")
-    create_safe(db.session, EvidenceTypes, name='Tablet backup - Android (adb)', description="adb backup of an Android tablet")
-    create_safe(db.session, EvidenceTypes, name='Tablet backup - iPad (iTunes)', description="iTunes backup of an iPad")
+    create_safe(db.session, EvidenceTypes, name='Tablet Image - Android', defaults={'description': "Copy of an Android tablet"})
+    create_safe(db.session, EvidenceTypes, name='Tablet Image - iPad', defaults={'description': "Copy of an iPad tablet"})
+    create_safe(db.session, EvidenceTypes, name='Tablet backup - Android (adb)', defaults={'description': "adb backup of an Android tablet"})
+    create_safe(db.session, EvidenceTypes, name='Tablet backup - iPad (iTunes)', defaults={'description': "iTunes backup of an iPad"})
 
-    create_safe(db.session, EvidenceTypes, name='Collection - Velociraptor', description="Velociraptor collection")
-    create_safe(db.session, EvidenceTypes, name='Collection - ORC', description="ORC collection")
-    create_safe(db.session, EvidenceTypes, name='Collection - KAPE', description="KAPE collection")
+    create_safe(db.session, EvidenceTypes, name='Collection - Velociraptor', defaults={'description': "Velociraptor collection"})
+    create_safe(db.session, EvidenceTypes, name='Collection - ORC', defaults={'description': "ORC collection"})
+    create_safe(db.session, EvidenceTypes, name='Collection - KAPE', defaults={'description': "KAPE collection"})
 
-    create_safe(db.session, EvidenceTypes, name="Memory acquisition - Physical RAM", description="Physical RAM acquisition")
-    create_safe(db.session, EvidenceTypes, name="Memory acquisition - VMEM", description="vmem file")
+    create_safe(db.session, EvidenceTypes, name="Memory acquisition - Physical RAM", defaults={'description': "Physical RAM acquisition"})
+    create_safe(db.session, EvidenceTypes, name="Memory acquisition - VMEM", defaults={'description': "vmem file"})
 
-    create_safe(db.session, EvidenceTypes, name="Logs - Linux", description="Standard Linux logs")
-    create_safe(db.session, EvidenceTypes, name="Logs - Windows EVTX", description="Standard Windows EVTX logs")
-    create_safe(db.session, EvidenceTypes, name="Logs - Windows EVT", description="Standard Windows EVT logs")
-    create_safe(db.session, EvidenceTypes, name="Logs - MacOS", description="Standard MacOS logs")
-    create_safe(db.session, EvidenceTypes, name="Logs - Generic", description="Generic logs")
-    create_safe(db.session, EvidenceTypes, name="Logs - Firewall", description="Firewall logs")
-    create_safe(db.session, EvidenceTypes, name="Logs - Proxy", description="Proxy logs")
-    create_safe(db.session, EvidenceTypes, name="Logs - DNS", description="DNS logs")
-    create_safe(db.session, EvidenceTypes, name="Logs - Email", description="Email logs")
+    create_safe(db.session, EvidenceTypes, name="Logs - Linux", defaults={'description': "Standard Linux logs"})
+    create_safe(db.session, EvidenceTypes, name="Logs - Windows EVTX", defaults={'description': "Standard Windows EVTX logs"})
+    create_safe(db.session, EvidenceTypes, name="Logs - Windows EVT", defaults={'description': "Standard Windows EVT logs"})
+    create_safe(db.session, EvidenceTypes, name="Logs - MacOS", defaults={'description': "Standard MacOS logs"})
+    create_safe(db.session, EvidenceTypes, name="Logs - Generic", defaults={'description': "Generic logs"})
+    create_safe(db.session, EvidenceTypes, name="Logs - Firewall", defaults={'description': "Firewall logs"})
+    create_safe(db.session, EvidenceTypes, name="Logs - Proxy", defaults={'description': "Proxy logs"})
+    create_safe(db.session, EvidenceTypes, name="Logs - DNS", defaults={'description': "DNS logs"})
+    create_safe(db.session, EvidenceTypes, name="Logs - Email", defaults={'description': "Email logs"})
 
-    create_safe(db.session, EvidenceTypes, name="Executable - Windows (PE)", description="Generic Windows executable")
-    create_safe(db.session, EvidenceTypes, name="Executable - Linux (ELF)", description="Generic Linux executable")
-    create_safe(db.session, EvidenceTypes, name="Executable - MacOS (Mach-O)", description="Generic MacOS executable")
-    create_safe(db.session, EvidenceTypes, name="Executable - Generic", description="Generic executable")
+    create_safe(db.session, EvidenceTypes, name="Executable - Windows (PE)", defaults={'description': "Generic Windows executable"})
+    create_safe(db.session, EvidenceTypes, name="Executable - Linux (ELF)", defaults={'description': "Generic Linux executable"})
+    create_safe(db.session, EvidenceTypes, name="Executable - MacOS (Mach-O)", defaults={'description': "Generic MacOS executable"})
+    create_safe(db.session, EvidenceTypes, name="Executable - Generic", defaults={'description': "Generic executable"})
 
-    create_safe(db.session, EvidenceTypes, name="Script - Generic", description="Generic script")
+    create_safe(db.session, EvidenceTypes, name="Script - Generic", defaults={'description': "Generic script"})
 
-    create_safe(db.session, EvidenceTypes, name="Generic - Data blob", description="Generic blob of data")
+    create_safe(db.session, EvidenceTypes, name="Generic - Data blob", defaults={'description': "Generic blob of data"})
 
 
 def create_safe_alert_resolution_status():
@@ -1040,17 +1040,17 @@ def create_safe_alert_resolution_status():
 
     """
     create_safe(db.session, AlertResolutionStatus, resolution_status_name='False Positive',
-                resolution_status_description="The alert was a false positive")
+                defaults={'resolution_status_description': "The alert was a false positive"})
     create_safe(db.session, AlertResolutionStatus, resolution_status_name='True Positive With Impact',
-                resolution_status_description="The alert was a true positive and had an impact")
+                defaults={'resolution_status_description': "The alert was a true positive and had an impact"})
     create_safe(db.session, AlertResolutionStatus, resolution_status_name='True Positive Without Impact',
-                resolution_status_description="The alert was a true positive but had no impact")
+                defaults={'resolution_status_description': "The alert was a true positive but had no impact"})
     create_safe(db.session, AlertResolutionStatus, resolution_status_name='Not Applicable',
-                resolution_status_description="The alert is not applicable")
+                defaults={'resolution_status_description': "The alert is not applicable"})
     create_safe(db.session, AlertResolutionStatus, resolution_status_name='Unknown',
-                resolution_status_description="Unknown resolution status")
+                defaults={'resolution_status_description': "Unknown resolution status"})
     create_safe(db.session, AlertResolutionStatus, resolution_status_name='Legitimate',
-                resolution_status_description="The alert is acceptable and expected")
+                defaults={'resolution_status_description': "The alert is acceptable and expected"})
 
 
 def create_safe_case_states():
@@ -1061,15 +1061,15 @@ def create_safe_case_states():
 
     """
     # Create new CaseState objects for each state
-    create_safe(db.session, CaseState, state_name='Unspecified', state_description="Unspecified", protected=True)
-    create_safe(db.session, CaseState, state_name='In progress', state_description="Case is being investigated")
-    create_safe(db.session, CaseState, state_name='Open', state_description="Case is open", protected=True)
-    create_safe(db.session, CaseState, state_name='Containment', state_description="Containment is in progress")
-    create_safe(db.session, CaseState, state_name='Eradication', state_description="Eradication is in progress")
-    create_safe(db.session, CaseState, state_name='Recovery', state_description="Recovery is in progress")
-    create_safe(db.session, CaseState, state_name='Post-Incident', state_description="Post-incident phase")
-    create_safe(db.session, CaseState, state_name='Reporting', state_description="Reporting is in progress")
-    create_safe(db.session, CaseState, state_name='Closed', state_description="Case is closed", protected=True)
+    create_safe(db.session, CaseState, state_name='Unspecified', defaults={'state_description': "Unspecified", 'protected': True})
+    create_safe(db.session, CaseState, state_name='In progress', defaults={'state_description': "Case is being investigated"})
+    create_safe(db.session, CaseState, state_name='Open', defaults={'state_description': "Case is open", 'protected': True})
+    create_safe(db.session, CaseState, state_name='Containment', defaults={'state_description': "Containment is in progress"})
+    create_safe(db.session, CaseState, state_name='Eradication', defaults={'state_description': "Eradication is in progress"})
+    create_safe(db.session, CaseState, state_name='Recovery', defaults={'state_description': "Recovery is in progress"})
+    create_safe(db.session, CaseState, state_name='Post-Incident', defaults={'state_description': "Post-incident phase"})
+    create_safe(db.session, CaseState, state_name='Reporting', defaults={'state_description': "Reporting is in progress"})
+    create_safe(db.session, CaseState, state_name='Closed', defaults={'state_description': "Case is closed", 'protected': True})
 
 
 def create_safe_review_status():
@@ -1114,34 +1114,30 @@ def create_safe_client() -> Client:
 
 
 def create_safe_case(user, client, groups):
-    """Creates a new case if one does not already exist for the specified client.
+    """Creates the initial case for the specified client, unless the client already has a case.
 
-    This function creates a new case with the specified name, description, SOC ID, user, and client
-    if one does not already exist in the database for the specified client. It also adds the specified
-    user and groups to the case with full access level.
+    The specified user and groups get full access to the case it creates. The access to an existing
+    case is left as it is: an administrator may have revoked it on purpose.
 
     """
-    # Check if a case already exists for the client
-    case = cases_get_first_with_customer(client)
+    if cases_get_first_with_customer(client):
+        return
 
-    if not case:
-        # Create a new case for the client
-        case = Cases(
-            name="Initial Demo",
-            description="This is a demonstration.",
-            soc_id="soc_id_demo",
-            user=user,
-            client_id=client.client_id
-        )
+    case = Cases(
+        name="Initial Demo",
+        description="This is a demonstration.",
+        soc_id="soc_id_demo",
+        user=user,
+        client_id=client.client_id
+    )
 
-        case_db_save(case)
+    case_db_save(case)
 
-        db.session.commit()
+    db.session.commit()
 
-    # Add the specified user and groups to the case with full access level
     for group in groups:
         add_case_access_to_group(group, [case.case_id], CaseAccessLevel.full_access.value)
-        add_several_user_effective_access([user.id], 1, CaseAccessLevel.full_access.value)
+    add_several_user_effective_access([user.id], case.case_id, CaseAccessLevel.full_access.value)
 
 
 def create_safe_report_types():
@@ -1162,38 +1158,39 @@ def create_safe_attributes():
     object type, and content if they do not already exist in the database.
 
     """
-    create_safe_attr(db.session, attribute_display_name='IOC',
-                     attribute_description='Defines default attributes for IOCs', attribute_for='ioc',
-                     attribute_content={})
-    create_safe_attr(db.session, attribute_display_name='Events',
-                     attribute_description='Defines default attributes for Events', attribute_for='event',
-                     attribute_content={})
-    create_safe_attr(db.session, attribute_display_name='Assets',
-                     attribute_description='Defines default attributes for Assets', attribute_for='asset',
-                     attribute_content={})
-    create_safe_attr(db.session, attribute_display_name='Tasks',
-                     attribute_description='Defines default attributes for Tasks', attribute_for='task',
-                     attribute_content={})
-    create_safe_attr(db.session, attribute_display_name='Notes',
-                     attribute_description='Defines default attributes for Notes', attribute_for='note',
-                     attribute_content={})
-    create_safe_attr(db.session, attribute_display_name='Evidences',
-                     attribute_description='Defines default attributes for Evidences', attribute_for='evidence',
-                     attribute_content={})
-    create_safe_attr(db.session, attribute_display_name='Cases',
-                     attribute_description='Defines default attributes for Cases', attribute_for='case',
-                     attribute_content={})
-    create_safe_attr(db.session, attribute_display_name='Customers',
-                     attribute_description='Defines default attributes for Customers', attribute_for='client',
-                     attribute_content={})
-    create_safe_attr(db.session, attribute_display_name='Managed assets',
-                     attribute_description='Defines default attributes for the asset registry',
-                     attribute_for='managed_asset', attribute_content={})
+    create_safe(db.session, CustomAttribute, attribute_for='ioc',
+                defaults={'attribute_display_name': 'IOC',
+                          'attribute_description': 'Defines default attributes for IOCs', 'attribute_content': {}})
+    create_safe(db.session, CustomAttribute, attribute_for='event',
+                defaults={'attribute_display_name': 'Events',
+                          'attribute_description': 'Defines default attributes for Events', 'attribute_content': {}})
+    create_safe(db.session, CustomAttribute, attribute_for='asset',
+                defaults={'attribute_display_name': 'Assets',
+                          'attribute_description': 'Defines default attributes for Assets', 'attribute_content': {}})
+    create_safe(db.session, CustomAttribute, attribute_for='task',
+                defaults={'attribute_display_name': 'Tasks',
+                          'attribute_description': 'Defines default attributes for Tasks', 'attribute_content': {}})
+    create_safe(db.session, CustomAttribute, attribute_for='note',
+                defaults={'attribute_display_name': 'Notes',
+                          'attribute_description': 'Defines default attributes for Notes', 'attribute_content': {}})
+    create_safe(db.session, CustomAttribute, attribute_for='evidence',
+                defaults={'attribute_display_name': 'Evidences',
+                          'attribute_description': 'Defines default attributes for Evidences', 'attribute_content': {}})
+    create_safe(db.session, CustomAttribute, attribute_for='case',
+                defaults={'attribute_display_name': 'Cases',
+                          'attribute_description': 'Defines default attributes for Cases', 'attribute_content': {}})
+    create_safe(db.session, CustomAttribute, attribute_for='client',
+                defaults={'attribute_display_name': 'Customers',
+                          'attribute_description': 'Defines default attributes for Customers', 'attribute_content': {}})
+    create_safe(db.session, CustomAttribute, attribute_for='managed_asset',
+                defaults={'attribute_display_name': 'Managed assets',
+                          'attribute_description': 'Defines default attributes for the asset registry',
+                          'attribute_content': {}})
 
 
 def create_safe_ioctypes():
     for ioc_type in _IOC_TYPES:
-        create_safe(db.session, IocType, type_name=ioc_type['type_name'], type_description=ioc_type['type_description'])
+        create_safe(db.session, IocType, type_name=ioc_type['type_name'], defaults={'type_description': ioc_type['type_description']})
 
 
 def create_safe_os_types():
@@ -1207,11 +1204,11 @@ def create_safe_os_types():
 
 
 def create_safe_tlp():
-    create_safe(db.session, Tlp, tlp_name="red", tlp_bscolor="danger")
-    create_safe(db.session, Tlp, tlp_name="amber", tlp_bscolor="warning")
-    create_safe(db.session, Tlp, tlp_name="green", tlp_bscolor="success")
-    create_safe(db.session, Tlp, tlp_name="clear", tlp_bscolor="black")
-    create_safe(db.session, Tlp, tlp_name="amber+strict", tlp_bscolor="warning")
+    create_safe(db.session, Tlp, tlp_name="red", defaults={'tlp_bscolor': "danger"})
+    create_safe(db.session, Tlp, tlp_name="amber", defaults={'tlp_bscolor': "warning"})
+    create_safe(db.session, Tlp, tlp_name="green", defaults={'tlp_bscolor': "success"})
+    create_safe(db.session, Tlp, tlp_name="clear", defaults={'tlp_bscolor': "black"})
+    create_safe(db.session, Tlp, tlp_name="amber+strict", defaults={'tlp_bscolor': "warning"})
 
 
 def create_safe_server_settings(is_mfa_enabled):
@@ -1315,15 +1312,15 @@ class PostInit:
                     # Create a new CaseClassification object with the specified name, name_expanded, and description
                     create_safe(db.session, CaseClassification,
                                 name=f"{predicate}:{entry.get('value')}",
-                                name_expanded=f"{predicate.title()}: {entry.get('expanded')}",
-                                description=entry['description'])
+                                defaults={'name_expanded': f"{predicate.title()}: {entry.get('expanded')}",
+                                          'description': entry['description']})
 
     def _create_safe_admin(self, def_org, gadm, admin_username, admin_email, admin_password, api_key):
         """Creates a new admin user if one does not already exist.
 
         This function creates a new admin user with the specified username, email, and password
-        if one does not already exist in the database. If an admin user already exists, it updates
-        the email address of the existing user if it has changed.
+        if one does not already exist in the database. An existing user is left as it is: the
+        IRIS_ADM_* settings only seed the account, its email is then the administrators' to change.
 
         """
         # Get admin username and email from app config
@@ -1374,18 +1371,44 @@ class PostInit:
 
             db.session.commit()
 
-        else:
-            if not os.environ.get('IRIS_ADM_PASSWORD'):
-                # Prevent leak of user set password in logs
-                self._logger.warning(">>> Administrator already exists")
-
-            if user.email != admin_email:
-                # Update email address of existing admin user if it has changed
-                self._logger.warning(f'Email of administrator will be updated via config to {admin_email}')
-                user.email = admin_email
-                db.session.commit()
+        elif not os.environ.get('IRIS_ADM_PASSWORD'):
+            # Prevent leak of user set password in logs
+            self._logger.warning(">>> Administrator already exists")
 
         return user, password
+
+    def _create_initial_accounts_and_data(self):
+        """Creates the default organisation and groups, the administrator, and the initial customer
+        and case, on the first boot only.
+
+        Any user in the database means the first boot is done. From then on these belong to the
+        administrators: a revoked case access, a renamed customer or group, an edited email or a
+        deleted administrator must survive a restart, instead of being reverted or recreated
+        from the IRIS_ADM_* settings.
+
+        Returns the administrator and its generated password, both None when nothing was created.
+        """
+        if User.query.first() is not None:
+            self._logger.info('Users already exist, skipping the initial accounts and data')
+            return None, None
+
+        self._logger.info("Creating initial authorisation model")
+        def_org, gadm, ganalysts = create_safe_auth_model()
+
+        self._logger.info("Creating first administrative user")
+        admin, pwd = self._create_safe_admin(def_org, gadm,
+                                             self._configuration.get('IRIS_ADM_USERNAME'),
+                                             self._configuration.get('IRIS_ADM_EMAIL'),
+                                             self._configuration.get('IRIS_ADM_PASSWORD'),
+                                             self._configuration.get('IRIS_ADM_API_KEY'))
+
+        self._logger.info('Creating initial customer')
+        client = create_safe_client()
+
+        self._logger.info('Creating initial case')
+        create_safe_case(admin, client, [gadm, ganalysts])
+
+        return admin, pwd
 
     def _register_modules_pipelines(self):
         modules = IrisModule.query.with_entities(
@@ -1597,27 +1620,11 @@ class PostInit:
                 self._logger.info("Registering cluster-rules Celery tasks")
                 import app.iris_engine.cluster_rules  # noqa: F401  side-effects only
 
-                # Create initial authorization model, administrative user, and customer
-                self._logger.info("Creating initial authorisation model")
-                def_org, gadm, ganalysts = create_safe_auth_model()
-
-                self._logger.info("Creating first administrative user")
-                admin_username = self._configuration.get('IRIS_ADM_USERNAME')
-                admin_email = self._configuration.get('IRIS_ADM_EMAIL')
-                admin_password = self._configuration.get('IRIS_ADM_PASSWORD')
-                admin_api_key = self._configuration.get('IRIS_ADM_API_KEY')
-                admin, pwd = self._create_safe_admin(def_org, gadm, admin_username, admin_email, admin_password,
-                                                     admin_api_key)
+                admin, pwd = self._create_initial_accounts_and_data()
 
                 if not srv_settings.prevent_post_mod_repush:
                     self._logger.info("Registering default modules")
                     self._register_default_modules()
-
-                self._logger.info('Creating initial customer')
-                client = create_safe_client()
-
-                self._logger.info('Creating initial case')
-                create_safe_case(admin, client, [gadm, ganalysts])
 
                 # Setup symlinks for custom_assets
                 self._logger.info('Creating symlinks for custom asset icons')
@@ -1629,6 +1636,9 @@ class PostInit:
                     self._logger.warning("|  THIS IS DEMO INSTANCE   |")
                     self._logger.warning("| DO NOT USE IN PRODUCTION |")
                     self._logger.warning("============================")
+                    # The demo data is reseeded on every boot, so the groups are looked up (or
+                    # recreated) here rather than only on the first boot.
+                    def_org, gadm, ganalysts = create_safe_auth_model()
                     users_data = create_demo_users(def_org, gadm, ganalysts,
                                                    int(self._configuration.get('DEMO_USERS_COUNT', 10)),
                                                    self._configuration.get('DEMO_USERS_SEED'),
