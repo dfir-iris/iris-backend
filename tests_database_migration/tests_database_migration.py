@@ -43,6 +43,11 @@ _COMPOSE_PROJECT = _CONTAINER_PREFIX
 _DB_CONTAINER = f'{_CONTAINER_PREFIX}_db'
 _DB_HOST_PORT = os.environ.get('IRIS_DB_HOST_PORT', '5432')
 _PERMISSION_CASE_ACCESS_MANAGE = 0x8000000
+_PERMISSION_CUSTOM_DASHBOARDS_READ = 0x1000
+_PERMISSION_CUSTOM_DASHBOARDS_WRITE = 0x2000
+_PERMISSION_CUSTOM_DASHBOARDS_SHARE = 0x4000
+_PERMISSION_WAR_ROOMS_READ = 0x8000
+_FULL_PERMISSIONS = 0x1FFFFFFFF
 _DATABASE_URL = f'postgresql+psycopg2://postgres:__MUST_BE_CHANGED__@localhost:{_DB_HOST_PORT}/iris_db'
 
 # On v2.4.22_with_ioc (client 1, case 1, IOC 1 8.8.8.8 of type 79 in case 1):
@@ -85,6 +90,27 @@ VALUES (1, 'written in case 1', now(), now(), 1, 1), (2, 'written in case 2', no
 INSERT INTO public.ioc_comments (id, comment_id, comment_ioc_id) VALUES (1, 1, 1), (2, 2, 1);
 SELECT setval('public.cases_case_id_seq', 3), setval('public.ioc_link_ioc_link_id_seq', 3),
        setval('public.comments_comment_id_seq', 2), setval('public.ioc_comments_id_seq', 2);
+'''
+
+# On v2.4.29_empty, groups holding the dashboard permissions of IRIS 2.4.25:
+# standard_user (0x1) with statistics_read (0x1000), with statistics_read,
+# custom_dashboards_read (0x2000) and custom_dashboards_write (0x4000), and
+# with custom_dashboards_read and custom_dashboards_share (0x8000)
+_IRIS_2_4_DASHBOARD_GROUPS = b'''
+INSERT INTO public.groups (group_id, group_name, group_description, group_permissions, group_auto_follow,
+                           group_auto_follow_access_level)
+VALUES (3, 'Statistics readers', '', 4097, false, 0), (4, 'Dashboard editors', '', 28673, false, 0),
+       (5, 'Dashboard sharers', '', 40961, false, 0);
+SELECT setval('public.groups_group_id_seq', 5);
+'''
+
+# On v2.4.29_empty: a dashboard of the administrator, with one widget
+_IRIS_2_4_DASHBOARD = b'''
+INSERT INTO public.custom_dashboard (id, name, description, owner_id, is_shared, definition)
+VALUES (1, 'Alerts of the week', 'written on 2.4.29', 1, true, '{"widgets": []}');
+INSERT INTO public.custom_dashboard_widget (id, dashboard_id, name, chart_type, definition, position)
+VALUES (1, 1, 'New alerts', 'number', '{"chart": "number"}', 0);
+SELECT setval('public.custom_dashboard_id_seq', 1), setval('public.custom_dashboard_widget_id_seq', 1);
 '''
 
 _LINKS_ACROSS_CASES = text(
@@ -234,3 +260,73 @@ class TestsDatabaseMigration(TestCase):
         logs = self._docker.extract_logs('app')
         self.assertTrue(permissions['Administrators'] & _PERMISSION_CASE_ACCESS_MANAGE, logs)
         self.assertFalse(permissions['Analysts'] & _PERMISSION_CASE_ACCESS_MANAGE, logs)
+
+    def _get_group_permissions(self):
+        engine = create_engine(_DATABASE_URL)
+        with engine.connect() as connection:
+            rows = connection.execute(text('SELECT group_name, group_permissions FROM groups')).all()
+        return {row.group_name: row.group_permissions for row in rows}
+
+    def _assert_administrators_reach_every_feature(self):
+        permissions = self._get_group_permissions()
+        subject = Iris()
+        logs = self._docker.extract_logs('app')
+        self.assertEqual(_FULL_PERMISSIONS, permissions['Administrators'], logs)
+        for path in ('/api/v2/alert-clusters', '/api/v2/cluster-rules', '/api/v2/investigation-flows',
+                     '/api/v2/custom-dashboards'):
+            self.assertEqual(200, subject.get(path).status_code, path)
+
+    def test_update_from_v2_4_22_should_let_administrators_reach_every_feature(self):
+        self._docker.compose_up('db')
+        self._dump_database('v2.4.22_empty')
+        self._docker.compose_up()
+
+        self._assert_administrators_reach_every_feature()
+
+    def test_update_from_v2_4_29_should_not_fail(self):
+        self._docker.compose_up('db')
+        self._dump_database('v2.4.29_empty')
+        self._docker.compose_up()
+
+    def test_update_from_v2_4_29_should_let_administrators_reach_every_feature(self):
+        self._docker.compose_up('db')
+        self._dump_database('v2.4.29_empty')
+        self._docker.compose_up()
+
+        self._assert_administrators_reach_every_feature()
+
+    def test_update_from_v2_4_29_should_give_each_group_the_dashboard_permissions_it_had(self):
+        self._docker.compose_up('db')
+        self._dump_database('v2.4.29_empty')
+        self._run_sql(_IRIS_2_4_DASHBOARD_GROUPS)
+        self._docker.compose_up()
+
+        permissions = self._get_group_permissions()
+        logs = self._docker.extract_logs('app')
+        bits = (_PERMISSION_CUSTOM_DASHBOARDS_READ | _PERMISSION_CUSTOM_DASHBOARDS_WRITE
+                | _PERMISSION_CUSTOM_DASHBOARDS_SHARE | _PERMISSION_WAR_ROOMS_READ)
+        self.assertEqual({
+            'Analysts': 0,
+            'Statistics readers': _PERMISSION_CUSTOM_DASHBOARDS_READ,
+            'Dashboard editors': _PERMISSION_CUSTOM_DASHBOARDS_READ | _PERMISSION_CUSTOM_DASHBOARDS_WRITE,
+            'Dashboard sharers': _PERMISSION_CUSTOM_DASHBOARDS_READ | _PERMISSION_CUSTOM_DASHBOARDS_SHARE,
+        }, {name: mask & bits for name, mask in permissions.items() if name != 'Administrators'}, logs)
+
+    def test_update_from_v2_4_29_should_keep_the_custom_dashboards(self):
+        self._docker.compose_up('db')
+        self._dump_database('v2.4.29_empty')
+        self._run_sql(_IRIS_2_4_DASHBOARD)
+        self._docker.compose_up()
+
+        dashboards = Iris().get('/api/v2/custom-dashboards').json()
+        engine = create_engine(_DATABASE_URL)
+        with engine.connect() as connection:
+            widgets = connection.execute(text(
+                'SELECT name FROM custom_dashboard_widget WHERE dashboard_id = 1'
+            )).scalars().all()
+        logs = self._docker.extract_logs('app')
+        kept = [dashboard for dashboard in dashboards if dashboard['name'] == 'Alerts of the week']
+        self.assertEqual(1, len(kept), logs)
+        self.assertEqual('written on 2.4.29', kept[0]['description'])
+        self.assertFalse(kept[0]['is_system'])
+        self.assertEqual(['New alerts'], widgets)
