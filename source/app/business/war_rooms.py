@@ -581,13 +581,14 @@ def war_rooms_for_case(case_id):
 
 # --------------------------------------------- Default timeline guarantee
 
-def war_room_people(war_room_id):
+def war_room_people(war_room_id, readable_case_ids):
     """Return the people working on the war.
 
     Three lanes merged on `user_id`:
       1. Explicit members of the war room (carry their `role` here).
-      2. Users with effective access to any case attached to the room.
-      3. The case owners themselves (already covered by lane 2, but
+      2. Users with effective access to an attached case among
+         `readable_case_ids` (the attached cases the caller can read).
+      3. The owners of those cases (already covered by lane 2, but
          we surface them as `is_owner=True` so the SPA can promote
          them in the banner).
 
@@ -601,6 +602,7 @@ def war_room_people(war_room_id):
         WarRoomAccessLevel,
     )
 
+    readable = set(readable_case_ids or ())
     attached_case_ids = [
         r.case_id
         for r in (
@@ -609,6 +611,7 @@ def war_room_people(war_room_id):
             .filter(WarRoomCase.war_room_id == war_room_id)
             .all()
         )
+        if r.case_id in readable
     ]
 
     members = (

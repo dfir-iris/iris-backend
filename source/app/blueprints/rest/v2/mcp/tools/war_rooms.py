@@ -180,8 +180,9 @@ def iris_war_rooms_update(args: dict) -> dict:
     name='iris_war_room_cases_list',
     description=(
         'List the cases attached to a war room, with their customer, owner, state, open / '
-        'close dates, task counts and the attachment note. `readable` is false for the cases '
-        'you have no access to: their content is out of reach of every other tool.'
+        'close dates, task counts and the attachment note. The cases you have no access to '
+        'are listed by id only, with `readable` false: their content is out of reach of every '
+        'other tool.'
     ),
     input_schema={'type': 'object', 'properties': {}},
     permissions=(Permissions.war_rooms_read, Permissions.server_administrator),
@@ -193,8 +194,13 @@ def iris_war_room_cases_list(args: dict) -> dict:
     readable = set(war_room_readable_attached_case_ids(war_room_id))
     cases = []
     for row in war_rooms_biz.war_room_cases_list(war_room_id):
-        case = serialize_case_attachment(row)
-        case['readable'] = row.case_id in readable
+        if row.case_id in readable:
+            case = serialize_case_attachment(row)
+            case['readable'] = True
+        else:
+            # The name, customer, owner and note would describe a case
+            # the caller may not read.
+            case = {'case_id': row.case_id, 'readable': False}
         cases.append(case)
     return {'cases': cases}
 

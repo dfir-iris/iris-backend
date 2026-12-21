@@ -361,8 +361,25 @@ def _create_lookup(lookup_key, entry):
     return create_lookup_row(lookup_key, entry)
 
 
-def inspect_lookups(lookups):
-    """What each piece of reference data will resolve to, without writing anything."""
+def _customer_usable(customer_id, may_use_customer):
+    return may_use_customer is not None and bool(may_use_customer(customer_id))
+
+
+def _customer_refused(entry, ref):
+    # One answer whether the customer is missing here or merely not the
+    # caller's, so an upload cannot be used to probe customer names.
+    return BusinessProcessingError(
+        f'Customer "{entry.get("name")}" is not one you can use on this instance — '
+        f'choose the customer for {ref}')
+
+
+def inspect_lookups(lookups, may_use_customer=None, may_create_customers=False):
+    """What each piece of reference data will resolve to, without writing anything.
+
+    A customer only matches if `may_use_customer` accepts it, and is only
+    created with `may_create_customers`: anything else needs the operator to
+    pick a customer, and is reported the same whether or not the name exists.
+    """
     report = {}
 
     for lookup_key, spec in LOOKUPS.items():
@@ -376,31 +393,40 @@ def inspect_lookups(lookups):
         report[lookup_key] = []
         for entry in entries:
             matched_id = by_name.get(entry.get('name'))
+            creatable = spec.creatable
+            if lookup_key == 'customer':
+                creatable = creatable and may_create_customers and matched_id is None
+                if matched_id is not None and not _customer_usable(matched_id, may_use_customer):
+                    matched_id = None
             report[lookup_key].append({
                 'ref': entry.get('ref'),
                 'name': entry.get('name'),
                 'matched_id': matched_id,
-                'will_create': matched_id is None and spec.creatable,
+                'will_create': matched_id is None and creatable,
                 # Some reference tables drive behaviour rather than labelling it;
                 # inventing a row there would produce a case the target's own
                 # workflows cannot act on, so the operator has to choose.
-                'requires_decision': matched_id is None and not spec.creatable and not spec.optional,
+                'requires_decision': matched_id is None and not creatable and not spec.optional,
                 # Optional reference data the target does not have is simply
                 # left out (e.g. an asset flag unknown to this instance).
-                'will_drop': matched_id is None and not spec.creatable and spec.optional,
+                'will_drop': matched_id is None and not creatable and spec.optional,
             })
 
     return report
 
 
-def resolve_lookups(lookups, decisions, customer_identifier=None, may_create_vulnerabilities=True):
+def resolve_lookups(lookups, decisions, customer_identifier=None, may_create_vulnerabilities=True,
+                    may_use_customer=None, may_create_customers=False):
     """Apply lookup decisions and return `(ref_map, created)`.
 
     Default is match-by-name, create-if-missing. `decisions` overrides any
     single ref; `customer_identifier` overrides the customer wholesale, since
     the operator picks that from the target's own customer list. Without
     `may_create_vulnerabilities` an unknown vulnerability is refused rather
-    than added to the catalogue.
+    than added to the catalogue. A customer matched by name must pass
+    `may_use_customer`, and a missing one is only created with
+    `may_create_customers`. The override and mapped customers are checked by
+    the importer, on the id the case is about to be written with.
     """
     decisions = decisions or {}
     ref_map = {}
@@ -441,6 +467,9 @@ def resolve_lookups(lookups, decisions, customer_identifier=None, may_create_vul
                         f'Reference data {lookup_key} cannot be created on import — map {ref} instead')
 
             matched_id = by_name.get(entry.get('name'))
+            if lookup_key == 'customer' and matched_id is not None \
+                    and not _customer_usable(matched_id, may_use_customer):
+                raise _customer_refused(entry, ref)
             if matched_id is not None:
                 ref_map[ref] = matched_id
                 continue
@@ -458,6 +487,9 @@ def resolve_lookups(lookups, decisions, customer_identifier=None, may_create_vul
                 raise BusinessProcessingError(
                     f'Vulnerability "{entry.get("name")}" is not in this instance\'s catalogue and you may not '
                     f'create vulnerabilities — map {ref} to an existing entry')
+
+            if lookup_key == 'customer' and not may_create_customers:
+                raise _customer_refused(entry, ref)
 
             new_id = _create_lookup(lookup_key, entry)
             # Later entries in the same bundle may carry the same name; keep the

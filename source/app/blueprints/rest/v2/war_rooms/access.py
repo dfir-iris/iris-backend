@@ -43,6 +43,22 @@ def require_war_room_read(war_room_id):
     return None
 
 
+def war_room_readable_ids(war_room_ids):
+    """Keep the war rooms the current user can read: the rule of
+    `require_war_room_read`, without an access-denied response (and its
+    log line) for every room left out."""
+    if not ac_current_user_has_permission(Permissions.war_rooms_read) \
+            and not ac_current_user_has_permission(Permissions.server_administrator):
+        return []
+    return [
+        war_room_id for war_room_id in war_room_ids
+        if ac_fast_check_current_user_has_war_room_access(
+            war_room_id,
+            [WarRoomAccessLevel.read_only, WarRoomAccessLevel.full_access],
+        ) is not None
+    ]
+
+
 def require_war_room_write(war_room_id):
     if not war_room_exists(war_room_id):
         return response_api_not_found()
