@@ -75,7 +75,7 @@ sentry-sdk[flask]>=2.20,<3
 # `pkg_resources`, gone from setuptools 82. It only uses
 # `docxcompose.composer.Composer` and `requests.get`.
 docxcompose==2.2.0
-docxtpl==0.19.0
+docform>=1.1.0
 mistletoe==0.7.2
 python-docx==1.1.2
 
