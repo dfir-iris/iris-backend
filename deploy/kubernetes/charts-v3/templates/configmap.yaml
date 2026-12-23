@@ -1,0 +1,31 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: iris-env
+  labels:
+    app.kubernetes.io/part-of: dfir-iris
+data:
+  IRIS_VERSION: {{ (printf "v%s" .Chart.AppVersion) | quote }}
+  IRIS_HOSTNAME: {{ .Values.hostname | quote }}
+  IRIS_ALLOW_ORIGIN: {{ prepend .Values.ingress.hostnames .Values.hostname | uniq | join ",https://" | printf "https://%s" | quote }}
+  PUBLIC_EXTERNAL_API_URL: {{ printf "https://%s" .Values.hostname | quote }}
+  PUBLIC_INTERNAL_API_URL: "http://app:8000"
+  PUBLIC_USE_MOCK_API_DATA: "false"
+  PROTOCOL_HEADER: "x-forwarded-proto"
+  HOST_HEADER: "x-forwarded-host"
+  NODE_ENV: "production"
+  BODY_SIZE_LIMIT: "Infinity"
+  LOG_LEVEL: "info"
+  POSTGRES_DB: "iris_db"
+  POSTGRES_SERVER: "db"
+  POSTGRES_PORT: "5432"
+  DOCKERIZED: "1"
+  IRIS_UPSTREAM_SERVER: "app"
+  IRIS_UPSTREAM_PORT: "8000"
+  IRIS_FRONTEND_SERVER: "frontend"
+  IRIS_FRONTEND_PORT: "5173"
+  INTERFACE_HTTPS_PORT: "443"
+  SERVER_NAME: {{ .Values.hostname | quote }}
+  KEY_FILENAME: "tls.key"
+  CERT_FILENAME: "tls.crt"
+  IRIS_CERT_RELOAD_INTERVAL: "0"
