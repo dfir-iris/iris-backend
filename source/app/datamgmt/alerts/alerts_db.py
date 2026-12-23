@@ -1149,6 +1149,10 @@ def create_case_from_alerts(alerts: List[Alert], iocs_list: Optional[List[str]],
     # of adding a copy. Same keys as `merge_alert_in_case`.
     case_ioc_ids = {}
     case_asset_ids = {}
+    # Without a value or name, only repeated selections of the same UUID
+    # identify the same record. Keep those lookups local to this escalation.
+    unnamed_iocs = {}
+    unnamed_assets = {}
     asset_ioc_links = {}
     analysis_status_id = get_unspecified_analysis_status_id() if assets_list else None
 
@@ -1161,18 +1165,16 @@ def create_case_from_alerts(alerts: List[Alert], iocs_list: Optional[List[str]],
 
         # Add the IOCs to the case
         for alert_ioc in _selected(alert.iocs, 'ioc_uuid', iocs_list):
-            ioc_id = _import_alert_ioc(alert_ioc, case.case_id, case_ioc_ids)
+            ioc_ids = case_ioc_ids if alert_ioc.ioc_value else unnamed_iocs.setdefault(alert_ioc.ioc_uuid, {})
+            ioc_id = _import_alert_ioc(alert_ioc, case.case_id, ioc_ids)
             if ioc_id not in ioc_links:
                 ioc_links.append(ioc_id)
 
         # Add the assets to the case
         for alert_asset in _selected(alert.assets, 'asset_uuid', assets_list):
-            asset_id, _ = _import_alert_asset(alert_asset, case.case_id, case_asset_ids, analysis_status_id)
-
-            # `set_ioc_links` replaces the asset's links, so keep
-            # those of the earlier alerts that share the asset.
+            asset_ids = case_asset_ids if alert_asset.asset_name else unnamed_assets.setdefault(alert_asset.asset_uuid, {})
+            asset_id, _ = _import_alert_asset(alert_asset, case.case_id, asset_ids, analysis_status_id)
             asset_ioc_links.setdefault(asset_id, set()).update(ioc_links)
-            set_ioc_links(list(asset_ioc_links[asset_id]), asset_id)
 
             if asset_id not in asset_links:
                 asset_links.append(asset_id)
@@ -1210,6 +1212,10 @@ def create_case_from_alerts(alerts: List[Alert], iocs_list: Optional[List[str]],
             update_event_assets(event.event_id, case.case_id, asset_links, ioc_links, False)
 
             update_event_iocs(event.event_id, case.case_id, ioc_links)
+
+    # set_ioc_links replaces all links and commits. Write the union once per asset.
+    for asset_id, linked_iocs in asset_ioc_links.items():
+        set_ioc_links(list(linked_iocs), asset_id)
 
     if template_id is not None and template_id != 0 and template_id != '':
         case, _ = case_template_post_modifier(case, template_id)
